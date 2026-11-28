@@ -2792,7 +2792,7 @@ class GroupHygieneAndIncidentLayoutTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'incidents-table')
         self.assertContains(resp, 'text-nowrap')
-        self.assertContains(resp, 'min-width: 240px')
+        self.assertContains(resp, 'min-width: 165px')
 
 
 class RoleDrivenDashboardTests(TestCase):

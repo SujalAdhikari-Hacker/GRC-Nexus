@@ -17,27 +17,29 @@
 </div>
 
 <div class="card">
-    <div class="card-header bg-white d-flex justify-content-between align-items-center">
-        <form method="get" class="row g-2 align-items-center flex-grow-1 me-3">
-            <div class="col-md-5"><input type="text" name="q" class="form-control form-control-sm" placeholder="Search username, email, name..." value="{{ search_query }}"></div>
-            <div class="col-md-3">
-                <select name="department" class="form-select form-select-sm">
+    <div class="card-header bg-white list-toolbar">
+        <form method="get" class="list-toolbar-filters">
+            <div class="toolbar-search"><input type="text" name="q" class="form-control form-control-sm" placeholder="Search username, email, name..." value="{{ search_query }}"></div>
+            <div class="toolbar-select" style="flex: 0 1 165px;">
+                <select name="department" class="form-select form-select-sm" aria-label="Department">
                     <option value="">All departments</option>
                     {% for d in departments %}<option value="{{ d.pk }}" {% if selected_department == d.pk|stringformat:"s" %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
                 </select>
             </div>
-            <div class="col-md-2">
-                <select name="role" class="form-select form-select-sm">
+            <div class="toolbar-select">
+                <select name="role" class="form-select form-select-sm" aria-label="Role">
                     <option value="">All roles</option>
                     <option value="super" {% if selected_role == 'super' %}selected{% endif %}>Superadmin</option>
                     <option value="hod" {% if selected_role == 'hod' %}selected{% endif %}>HOD</option>
                     <option value="user" {% if selected_role == 'user' %}selected{% endif %}>User</option>
                 </select>
             </div>
-            <div class="col-md-2"><button class="btn btn-sm btn-dark w-100">Filter</button></div>
+            <div class="toolbar-btn"><button class="btn btn-sm btn-dark">Filter</button></div>
         </form>
         {% if user.is_superuser %}
-        <a href="{% url 'core:user_create' %}" class="btn btn-sm btn-primary text-nowrap">+ New User</a>
+        <div class="list-toolbar-actions">
+            <a href="{% url 'core:user_create' %}" class="btn btn-sm btn-primary text-nowrap">+ New User</a>
+        </div>
         {% endif %}
     </div>
 
@@ -58,9 +60,9 @@
             <tbody>
             {% for u in users %}
                 <tr>
-                    <td><strong>{{ u.username }}</strong></td>
+                    <td class="text-nowrap"><strong>{{ u.username }}</strong></td>
                     <td>{{ u.get_full_name|default:"—" }}</td>
-                    <td><small>{{ u.email|default:"—" }}</small></td>
+                    <td><small title="{{ u.email }}">{{ u.email|default:"—"|truncatechars:26 }}</small></td>
                     <td>{% if u.department %}{{ u.department.name }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
                     <td class="text-center">
                         {% if u.is_superuser %}<span class="badge bg-danger">Superadmin</span>
@@ -78,7 +80,7 @@
                         {% if user.is_superuser %}
                         <form method="post" action="{% url 'core:user_revoke_sessions' u.pk %}" class="d-inline">
                             {% csrf_token %}
-                            <button type="submit" class="btn btn-sm btn-outline-danger me-1" title="Sign out all active devices for {{ u.username }}">Revoke sessions</button>
+                            <button type="submit" class="btn btn-sm btn-outline-danger me-1" title="Sign out all active devices for {{ u.username }}" aria-label="Sign out all active devices for {{ u.username }}"><i class="bi bi-box-arrow-right"></i> Revoke</button>
                         </form>
                         <a href="{% url 'core:user_update' u.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
                         {% endif %}

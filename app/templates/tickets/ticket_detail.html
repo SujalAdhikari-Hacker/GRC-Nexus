@@ -70,7 +70,9 @@
                 <form method="post" action="{% url 'tickets:add_comment' ticket.pk %}">
                     {% csrf_token %}
                     {{ comment_form.body }}
-                    <button type="submit" class="btn btn-sm btn-dark mt-2">Add comment</button>
+                    <div class="mt-2">
+                        <button type="submit" class="btn btn-sm btn-dark">Add comment</button>
+                    </div>
                 </form>
             </div>
         </div>

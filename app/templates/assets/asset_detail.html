@@ -19,7 +19,7 @@
         <small class="text-muted">{{ asset.get_asset_type_display }} · {{ asset.get_hosting_display }} · {{ asset.get_environment_display }}</small>
     </div>
     <div class="d-flex gap-2">
-        <a href="{% url 'assets:explorer' asset.pk %}" class="btn btn-sm btn-primary">
+        <a href="{% url 'assets:explorer' asset.pk %}" class="btn btn-sm btn-outline-dark">
             <i class="bi bi-diagram-2"></i> Explore connections
         </a>
         {% if asset|can_change:user %}

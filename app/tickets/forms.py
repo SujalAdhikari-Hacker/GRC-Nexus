@@ -121,6 +121,7 @@ class TicketCommentForm(forms.ModelForm):
         widgets = {
             'body': forms.Textarea(attrs={
                 'rows': 3,
+                'class': 'form-control form-control-sm w-100',
                 'placeholder': 'Add a comment...',
             }),
         }
