@@ -152,6 +152,16 @@ class EvidenceItem(models.Model):
         return getattr(self, 'scoring', None)
 
     @property
+    def attachment_exists(self):
+        """True when ``attachment`` points to a file present in storage."""
+        if not self.attachment or not self.attachment.name:
+            return False
+        try:
+            return default_storage.exists(self.attachment.name)
+        except OSError:
+            return False
+
+    @property
     def safe_url_location(self):
         """``url_location`` only when it is safe to render as a link target.
 

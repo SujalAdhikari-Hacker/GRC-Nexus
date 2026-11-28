@@ -1,5 +1,5 @@
 from django.urls import path, re_path
-from .settings_views import settings_view, send_test_email, send_board_report_now
+from .settings_views import settings_view, send_test_email, send_board_report_now, set_theme_preference
 from .auth_views import sign_out_all_devices, revoke_user_sessions
 from .email_views import EmailSettingsView, SendSMTPTestView
 from .media import download_media
@@ -53,6 +53,7 @@ urlpatterns = [
     path('notifications/<int:pk>/read/', notification_mark_read, name='notification_mark_read'),
     path('notifications/mark-all-read/', notification_mark_all_read, name='notification_mark_all_read'),
     path('settings/', settings_view, name='settings'),
+    path('settings/theme/', set_theme_preference, name='set_theme_preference'),
     path('settings/email/', EmailSettingsView.as_view(), name='email_settings'),
     path('settings/email/test/', SendSMTPTestView.as_view(), name='send_smtp_test'),
     path('settings/test-email/', send_test_email, name='send_test_email'),

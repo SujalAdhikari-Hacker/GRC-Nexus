@@ -120,16 +120,14 @@
                     <td colspan="6" class="text-center text-muted py-5">
                         <i class="bi bi-cloud-slash" style="font-size:2.5rem; opacity:.3;"></i>
                         <p class="mt-2 mb-1">No synced CVEs yet.</p>
-                        <p class="small mb-3">Pull recent NVD CVEs into the live threat catalog.</p>
-                        {% if user.is_superuser %}
-                        <form method="post" action="{% url 'vulnerabilities:sync_cves' %}" class="d-inline">
-                            {% csrf_token %}
-                            <button type="submit" class="btn btn-sm btn-primary mb-2"><i class="bi bi-arrow-repeat"></i> Sync NVD CVEs</button>
-                        </form>
-                        <div class="small text-muted">or CLI: <code class="fs-12">docker compose exec web python manage.py sync_recent_cves --days 30</code></div>
-                        {% else %}
-                        <code class="fs-12">docker compose exec web python manage.py sync_recent_cves --days 30</code>
-                        {% endif %}
+                        <p class="small mb-2">
+                            {% if user.is_superuser %}
+                                Use the <strong>Sync NVD CVEs</strong> button above to pull recent CVEs into the live threat catalog.
+                            {% else %}
+                                Pull recent NVD CVEs into the live threat catalog.
+                            {% endif %}
+                        </p>
+                        <div class="small text-muted">CLI: <code class="fs-12">docker compose exec web python manage.py sync_recent_cves --days 30</code></div>
                     </td>
                 </tr>
             {% endfor %}

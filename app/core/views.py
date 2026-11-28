@@ -524,9 +524,13 @@ class RolesPermissionsView(HODOrSuperuserMixin, TemplateView):
             for p in perms:
                 app = p.content_type.app_label
                 by_app.setdefault(app, []).append(p)
+            if g.name.strip().lower() in ('superuser', 'superusers', 'superadmin', 'superadmins'):
+                user_count = real_users().filter(Q(groups=g) | Q(is_superuser=True)).distinct().count()
+            else:
+                user_count = real_users(g.user_set).count()
             rows.append({
                 'group': g,
-                'user_count': g.user_set.count(),
+                'user_count': user_count,
                 'perm_count': len(perms),
                 'by_app': by_app,
             })

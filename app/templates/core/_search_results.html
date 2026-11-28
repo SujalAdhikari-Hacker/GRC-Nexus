@@ -13,7 +13,7 @@
         {% for a in results.assets %}
             <a href="{% url 'assets:detail' a.pk %}" class="palette-item">
                 <i class="bi bi-hdd-stack"></i>
-                <span>{{ a.name }}</span>
+                <span><code>{{ a.asset_id }}</code> · {{ a.name }}</span>
                 <span class="item-meta">{{ a.category.name }}</span>
             </a>
         {% endfor %}
@@ -24,7 +24,7 @@
         {% for r in results.risks %}
             <a href="{% url 'risks:detail' r.pk %}" class="palette-item">
                 <i class="bi bi-exclamation-triangle"></i>
-                <span>{{ r.title }}</span>
+                <span><code>RSK-{{ r.pk|stringformat:"04d" }}</code> · {{ r.title }}</span>
                 <span class="item-meta">residual {{ r.residual_score }}</span>
             </a>
         {% endfor %}
@@ -128,7 +128,7 @@
         {% for v in results.vendors %}
             <a href="{% url 'vendors:detail' v.pk %}" class="palette-item">
                 <i class="bi bi-truck"></i>
-                <span>{{ v.name }}</span>
+                <span>{% if v.vendor_id %}<code>{{ v.vendor_id }}</code> · {% endif %}{{ v.name }}</span>
             </a>
         {% endfor %}
     {% endif %}

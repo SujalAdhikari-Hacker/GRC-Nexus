@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -116,3 +117,16 @@ def send_test_email(request):
             'Could not send the test email — check the server log for details.',
         )
     return redirect(reverse('core:settings'))
+
+
+@login_required
+@require_POST
+def set_theme_preference(request):
+    """Persist the signed-in user's theme selection from the topbar toggle."""
+    theme = (request.POST.get('theme') or '').strip().lower()
+    if theme not in ('light', 'dark', 'system'):
+        return JsonResponse({'error': 'Invalid theme'}, status=400)
+    pref = UserPreference.get_for(request.user)
+    pref.theme = theme
+    pref.save(update_fields=['theme', 'updated_at'])
+    return JsonResponse({'ok': True, 'theme': pref.theme})

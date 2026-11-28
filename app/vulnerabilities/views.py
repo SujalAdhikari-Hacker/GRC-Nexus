@@ -334,16 +334,28 @@ class ManualVulnerabilityCreateView(LoginRequiredMixin, FormView):
             vuln = existing
         else:
             cve_id = (data.get('cve_id') or '').strip() or None
-            vuln = Vulnerability.objects.create(
-                cve_id=cve_id,
-                title=data['title'][:500],
-                description=data.get('description', ''),
-                cvss_score=data['cvss_score'],
-                cvss_severity=data['cvss_severity'],
-                source='manual',
-                created_by=self.request.user,
-                updated_by=self.request.user,
-            )
+            title = data['title'][:500].strip()
+            vuln = None
+            if cve_id is None:
+                vuln = (
+                    Vulnerability.objects.filter(
+                        Q(cve_id__isnull=True) | Q(cve_id=''),
+                        title__iexact=title,
+                    )
+                    .order_by('pk')
+                    .first()
+                )
+            if vuln is None:
+                vuln = Vulnerability.objects.create(
+                    cve_id=cve_id,
+                    title=title,
+                    description=data.get('description', ''),
+                    cvss_score=data['cvss_score'],
+                    cvss_severity=data['cvss_severity'],
+                    source='manual',
+                    created_by=self.request.user,
+                    updated_by=self.request.user,
+                )
 
         sla = data.get('sla_due_date')
         if not sla:

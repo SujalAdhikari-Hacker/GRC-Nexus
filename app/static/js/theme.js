@@ -9,6 +9,27 @@
         return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
 
+    function _getCookie(name) {
+        const prefix = name + '=';
+        const parts = (document.cookie || '').split(';');
+        for (let i = 0; i < parts.length; i++) {
+            const c = parts[i].trim();
+            if (c.indexOf(prefix) === 0) return decodeURIComponent(c.slice(prefix.length));
+        }
+        return '';
+    }
+
+    function _getCsrfToken() {
+        try {
+            const hx = document.body && document.body.getAttribute('hx-headers');
+            if (hx) {
+                const parsed = JSON.parse(hx);
+                if (parsed && parsed['X-CSRFToken']) return parsed['X-CSRFToken'];
+            }
+        } catch (e) {}
+        return _getCookie('csrftoken');
+    }
+
     function syncIcons(theme) {
         document.querySelectorAll('[data-theme-toggle]').forEach(el => {
             const icon = el.querySelector('i');
@@ -19,7 +40,21 @@
 
     function apply(theme, persist) {
         document.documentElement.setAttribute('data-bs-theme', theme);
-        if (persist) localStorage.setItem(STORAGE_KEY, theme);
+        if (persist) {
+            localStorage.setItem(STORAGE_KEY, theme);
+            const csrf = _getCsrfToken();
+            if (csrf && window.fetch) {
+                fetch('/settings/theme/', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'X-CSRFToken': csrf,
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: 'theme=' + encodeURIComponent(theme),
+                }).catch(function () {});
+            }
+        }
         syncIcons(theme);
     }
 

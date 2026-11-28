@@ -2980,3 +2980,162 @@ class QAFunctionalFixesTests(TestCase):
             resp = self.client.post(url)
         self.assertRedirects(resp, reverse('vulnerabilities:live_feed'))
         mock_cmd.assert_called_once_with('sync_recent_cves', days=7)
+
+
+class Phase1AuditFixesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        from assets.models import Asset
+        from kris.models import KRI
+        from risks.models import Risk, RiskCategory
+        from vendors.models import Vendor
+        from django.contrib.auth.models import Group
+
+        cls.dept_a = Department.objects.create(name='Phase1 Dept A')
+        cls.dept_b = Department.objects.create(name='Phase1 Dept B')
+        cls.hod = User.objects.create_user(
+            'phase1_hod', password='StrongPassword!123', department=cls.dept_a, is_hod=True,
+        )
+        cls.other_user = User.objects.create_user(
+            'phase1_other', password='StrongPassword!123', department=cls.dept_b,
+        )
+        cls.super = User.objects.create_superuser(
+            'phase1_super', email='p1super@example.com', password='StrongPassword!123',
+        )
+        cls.super_group, _ = Group.objects.get_or_create(name='SuperUser')
+
+        cls.asset = Asset.objects.create(
+            asset_id='AST-8801',
+            name='Phase1 Core Asset',
+            description='Asset used to verify global search ID display.',
+            owner_dept=cls.dept_a,
+        )
+        cat = RiskCategory.objects.create(name='Phase1 Cat')
+        cls.risk = Risk.objects.create(
+            title='Phase1 Searchable Risk',
+            category=cat,
+            owner_dept=cls.dept_a,
+            likelihood=3,
+            impact=4,
+        )
+        cls.vendor = Vendor.objects.create(
+            vendor_id='VEN-8801',
+            name='Phase1 Searchable Vendor',
+            owner_dept=cls.dept_a,
+            contact_email='vendor@phase1.example',
+        )
+        cls.kri = KRI.objects.create(
+            name='Phase1 Failed Logins',
+            current_value=5,
+            amber_threshold=10,
+            red_threshold=20,
+            direction='higher_worse',
+            owner_dept=cls.dept_a,
+        )
+
+    def test_theme_preference_endpoint_persists_and_validates(self):
+        from core.settings_model import UserPreference
+
+        self.client.force_login(self.hod)
+        url = reverse('core:set_theme_preference')
+
+        bad = self.client.post(url, {'theme': 'neon'})
+        self.assertEqual(bad.status_code, 400)
+
+        ok = self.client.post(url, {'theme': 'light'})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.json()['theme'], 'light')
+        self.assertEqual(UserPreference.get_for(self.hod).theme, 'light')
+
+        ok2 = self.client.post(url, {'theme': 'dark'})
+        self.assertEqual(ok2.status_code, 200)
+        self.assertEqual(UserPreference.get_for(self.hod).theme, 'dark')
+
+    def test_record_kri_reading_in_app_updates_value_and_checks_permissions(self):
+        url = reverse('kris:record_reading', args=[self.kri.pk])
+
+        self.client.force_login(self.other_user)
+        resp_denied = self.client.post(url, {'value': '15'})
+        self.assertEqual(resp_denied.status_code, 404)
+
+        self.client.force_login(self.hod)
+        resp_one = self.client.post(url, {
+            'reading_date': '2026-11-01',
+            'value': '12.50',
+            'notes': 'November baseline',
+        })
+        self.assertRedirects(resp_one, reverse('kris:detail', args=[self.kri.pk]))
+        self.kri.refresh_from_db()
+        self.assertEqual(float(self.kri.current_value), 12.50)
+
+        resp_two = self.client.post(url, {
+            'reading_date': '2026-11-15',
+            'value': '18.00',
+            'notes': 'Spike detected',
+        })
+        self.assertRedirects(resp_two, reverse('kris:detail', args=[self.kri.pk]))
+        self.kri.refresh_from_db()
+        self.assertEqual(float(self.kri.current_value), 18.00)
+        self.assertEqual(self.kri.trend, 'increasing')
+        self.assertEqual(self.kri.readings.count(), 2)
+
+    def test_roles_permissions_counts_superusers_even_without_group_membership(self):
+        self.client.force_login(self.super)
+        resp = self.client.get(reverse('core:roles_permissions'))
+        self.assertEqual(resp.status_code, 200)
+        su_row = next(r for r in resp.context['rows'] if r['group'] == self.super_group)
+        self.assertGreaterEqual(su_row['user_count'], 1)
+
+    def test_global_search_displays_record_ids(self):
+        self.client.force_login(self.hod)
+        resp = self.client.get(reverse('core:search'), {'q': 'Phase1'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'AST-8801')
+        self.assertContains(resp, f'RSK-{self.risk.pk:04d}')
+        self.assertContains(resp, 'VEN-8801')
+
+    def test_manual_vulnerability_creation_reuses_existing_un_cved_title(self):
+        from vulnerabilities.models import Vulnerability
+
+        existing = Vulnerability.objects.create(
+            cve_id=None,
+            title='Duplicate Test Service',
+            cvss_score='6.5',
+            cvss_severity='medium',
+            source='manual',
+        )
+        self.client.force_login(self.hod)
+        resp = self.client.post(reverse('vulnerabilities:manual_create'), {
+            'title': 'duplicate test service',
+            'description': 'Manual check',
+            'cvss_score': '6.5',
+            'cvss_severity': 'medium',
+            'asset': self.asset.pk,
+            'port': '8443',
+            'status': 'new',
+            'discovered_date': '2026-11-28',
+        })
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(
+            Vulnerability.objects.filter(title__iexact='Duplicate Test Service').count(),
+            1,
+        )
+        self.assertTrue(existing.findings.filter(asset=self.asset, port='8443').exists())
+
+    def test_missing_evidence_attachment_is_reported_honestly(self):
+        from audits.models import EvidenceItem
+
+        ev = EvidenceItem(
+            title='Missing Legacy Attachment',
+            owner_dept=self.dept_a,
+            attachment='audit_evidence/definitely_missing_file.pdf',
+        )
+        ev.save()
+        self.assertFalse(ev.attachment_exists)
+        self.assertEqual(ev.versions.count(), 0)
+
+        self.client.force_login(self.hod)
+        resp = self.client.get(reverse('audits:evidence_detail', args=[ev.pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'missing from storage')
+        self.assertNotContains(resp, 'Download attachment')
