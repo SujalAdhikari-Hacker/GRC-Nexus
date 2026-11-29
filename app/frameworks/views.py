@@ -8,7 +8,7 @@ from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.views.generic import (
-    CreateView, DetailView, ListView, TemplateView, UpdateView,
+    CreateView, DeleteView, DetailView, ListView, TemplateView, UpdateView,
 )
 
 from controls.models import Control, ControlFrameworkMapping
@@ -22,7 +22,9 @@ from core.mixins import (
     DepartmentCreateMixin,
     DepartmentPinnedMixin,
     DepartmentScopedMixin,
+    LeadAuditorOrSuperadminMixin,
     SuperuserOnlyMixin,
+    TenantAuditorWriteMixin,
     user_can_change,
 )
 
@@ -44,10 +46,19 @@ class FrameworkListView(LoginRequiredMixin, ListView):
     template_name = 'frameworks/framework_list.html'
     context_object_name = 'frameworks'
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None and active_org.assigned_frameworks.exists():
+            return active_org.assigned_frameworks.all().order_by('name')
+        return qs
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        active_org = getattr(self.request, 'organization', None)
         ctx['frameworks_with_coverage'] = [
-            (fw, get_framework_coverage(fw)) for fw in self.object_list
+            (fw, get_framework_coverage(fw, organization=active_org))
+            for fw in self.object_list
         ]
         return ctx
 
@@ -59,19 +70,22 @@ class FrameworkDetailView(LoginRequiredMixin, DetailView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx['coverage'] = get_framework_coverage(self.object)
-        direct_ids = set(
-            Control.objects.filter(framework_controls__framework=self.object)
-            .values_list('framework_controls__pk', flat=True)
+        active_org = getattr(self.request, 'organization', None)
+        ctx['coverage'] = get_framework_coverage(self.object, organization=active_org)
+        direct_qs = Control.objects.filter(framework_controls__framework=self.object)
+        mapped_qs = ControlFrameworkMapping.objects.filter(
+            framework_control__framework=self.object,
+            relationship__in=('equal', 'superset'),
         )
-        full_mapped_ids = set(
-            ControlFrameworkMapping.objects.filter(
-                framework_control__framework=self.object,
-                relationship__in=('equal', 'superset'),
-            ).values_list('framework_control_id', flat=True)
-        )
+        if active_org is not None:
+            direct_qs = direct_qs.filter(organization=active_org)
+            mapped_qs = mapped_qs.filter(control__organization=active_org)
+        direct_ids = set(direct_qs.values_list('framework_controls__pk', flat=True))
+        full_mapped_ids = set(mapped_qs.values_list('framework_control_id', flat=True))
         rows = []
-        for fc, controls in get_control_coverage_by_control_for_framework(self.object):
+        for fc, controls in get_control_coverage_by_control_for_framework(
+            self.object, organization=active_org
+        ):
             if not controls:
                 tier = 'gap'
             elif fc.pk in direct_ids or fc.pk in full_mapped_ids:
@@ -88,14 +102,18 @@ class ComplianceStatusView(LoginRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        active_org = getattr(self.request, 'organization', None)
 
-        frameworks = list(Framework.objects.all().order_by('name'))
+        if active_org is not None and active_org.assigned_frameworks.exists():
+            frameworks = list(active_org.assigned_frameworks.all().order_by('name'))
+        else:
+            frameworks = list(Framework.objects.all().order_by('name'))
 
         rows = []
         total_weighted = 0.0
         total_requirements = 0
         for fw in frameworks:
-            cov = get_framework_coverage(fw)
+            cov = get_framework_coverage(fw, organization=active_org)
             rows.append({'framework': fw, 'cov': cov})
             total_weighted += (cov['percent'] / 100.0) * cov['total'] if cov['total'] else 0
             total_requirements += cov['total']
@@ -103,16 +121,22 @@ class ComplianceStatusView(LoginRequiredMixin, TemplateView):
         overall_percent = round((total_weighted / total_requirements) * 100) if total_requirements else 0
 
         top_controls = []
-        for c in Control.objects.all().prefetch_related('framework_mappings', 'framework_controls'):
+        ctl_base = Control.objects.all()
+        map_base = ControlFrameworkMapping.objects.all()
+        if active_org is not None:
+            ctl_base = ctl_base.filter(organization=active_org)
+            map_base = map_base.filter(control__organization=active_org)
+
+        for c in ctl_base.prefetch_related('framework_mappings', 'framework_controls'):
             count = c.framework_controls.count() + c.framework_mappings.count()
             if count > 0:
                 top_controls.append({'control': c, 'count': count})
         top_controls.sort(key=lambda x: -x['count'])
 
         covered_fc_ids = set(
-            Control.objects.values_list('framework_controls__pk', flat=True)
+            ctl_base.values_list('framework_controls__pk', flat=True)
         ) | set(
-            ControlFrameworkMapping.objects.values_list('framework_control__pk', flat=True)
+            map_base.values_list('framework_control__pk', flat=True)
         )
         uncovered = FrameworkControl.objects.exclude(pk__in=covered_fc_ids).select_related('framework')
 
@@ -129,16 +153,19 @@ class ComplianceStatusView(LoginRequiredMixin, TemplateView):
 
 
 # ============================================================
-# FRAMEWORK CREATE / UPDATE (platform configuration — superuser only)
+# FRAMEWORK CREATE / UPDATE / DELETE (Lead Auditor or Superadmin)
 # ============================================================
 
-class FrameworkCreateView(SuperuserOnlyMixin, CreateView):
+class FrameworkCreateView(LeadAuditorOrSuperadminMixin, CreateView):
     model = Framework
     form_class = FrameworkForm
     template_name = 'frameworks/framework_form.html'
 
     def form_valid(self, form):
         response = super().form_valid(form)
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None:
+            active_org.assigned_frameworks.add(self.object)
         messages.success(self.request, f'Framework "{self.object.name}" created.')
         return response
 
@@ -146,7 +173,7 @@ class FrameworkCreateView(SuperuserOnlyMixin, CreateView):
         return reverse_lazy('frameworks:detail', kwargs={'pk': self.object.pk})
 
 
-class FrameworkUpdateView(SuperuserOnlyMixin, UpdateView):
+class FrameworkUpdateView(LeadAuditorOrSuperadminMixin, UpdateView):
     model = Framework
     form_class = FrameworkForm
     template_name = 'frameworks/framework_form.html'
@@ -160,7 +187,19 @@ class FrameworkUpdateView(SuperuserOnlyMixin, UpdateView):
         return reverse_lazy('frameworks:detail', kwargs={'pk': self.object.pk})
 
 
-class FrameworkControlCreateView(SuperuserOnlyMixin, CreateView):
+class FrameworkDeleteView(LeadAuditorOrSuperadminMixin, DeleteView):
+    model = Framework
+    template_name = 'core/confirm_delete.html'
+    success_url = reverse_lazy('frameworks:list')
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['object_verbose_name'] = 'framework'
+        ctx['cancel_url'] = reverse_lazy('frameworks:detail', kwargs={'pk': self.object.pk})
+        return ctx
+
+
+class FrameworkControlCreateView(LeadAuditorOrSuperadminMixin, CreateView):
     model = FrameworkControl
     form_class = FrameworkControlForm
     template_name = 'frameworks/framework_control_form.html'
@@ -181,7 +220,7 @@ class FrameworkControlCreateView(SuperuserOnlyMixin, CreateView):
         return reverse_lazy('frameworks:detail', kwargs={'pk': self.object.framework.pk})
 
 
-class FrameworkControlUpdateView(SuperuserOnlyMixin, UpdateView):
+class FrameworkControlUpdateView(LeadAuditorOrSuperadminMixin, UpdateView):
     model = FrameworkControl
     form_class = FrameworkControlForm
     template_name = 'frameworks/framework_control_form.html'
@@ -260,7 +299,7 @@ class ComplianceAssessmentDetailView(DepartmentScopedMixin, DetailView):
         return ctx
 
 
-class ComplianceAssessmentCreateView(DepartmentCreateMixin, DepartmentScopedMixin, CreateView):
+class ComplianceAssessmentCreateView(TenantAuditorWriteMixin, DepartmentCreateMixin, DepartmentScopedMixin, CreateView):
     model = ComplianceAssessment
     form_class = ComplianceAssessmentForm
     template_name = 'frameworks/assessment_form.html'
@@ -301,7 +340,7 @@ class ComplianceAssessmentCreateView(DepartmentCreateMixin, DepartmentScopedMixi
         return reverse_lazy('frameworks:assessment_detail', kwargs={'pk': self.object.pk})
 
 
-class ComplianceAssessmentUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
+class ComplianceAssessmentUpdateView(TenantAuditorWriteMixin, DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
     model = ComplianceAssessment
     form_class = ComplianceAssessmentForm
     template_name = 'frameworks/assessment_form.html'
@@ -311,7 +350,7 @@ class ComplianceAssessmentUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, U
         return reverse_lazy('frameworks:assessment_detail', kwargs={'pk': self.object.pk})
 
 
-class ComplianceAssessmentItemUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
+class ComplianceAssessmentItemUpdateView(TenantAuditorWriteMixin, DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
     model = ComplianceAssessmentItem
     form_class = ComplianceAssessmentItemForm
     template_name = 'frameworks/assessment_item_form.html'
@@ -331,6 +370,9 @@ class ComplianceAssessmentItemUpdateView(DepartmentPinnedMixin, ChangeScopedMixi
 @require_POST
 def assessment_item_quick_status(request, pk):
     """Inline status updater used by the assessment detail page."""
+    from core.mixins import _is_tenant_compliance_officer
+    if _is_tenant_compliance_officer(request.user):
+        raise PermissionDenied('Compliance Officers cannot alter audit scoring criteria.')
     item = get_object_or_404(
         ComplianceAssessmentItem.objects.select_related('assessment'), pk=pk
     )

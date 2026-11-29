@@ -19,6 +19,7 @@ from django.utils import timezone
 from django.views.generic import View
 
 from controls.models import ControlFrameworkMapping
+from core.mixins import scope_queryset
 from .models import ComplianceAssessment, Framework
 
 _APPLICABLE_RELATIONSHIPS = ('equal', 'superset', 'subset', 'intersects')
@@ -67,10 +68,9 @@ class SoAReportView(LoginRequiredMixin, View):
             }
             return render(request, self.template_name, context)
 
-        # Newest assessment for this framework, for the verdict column.
+        # Newest assessment for this framework (scoped to active tenant/dept).
         assessment = (
-            ComplianceAssessment.objects
-            .filter(framework=framework)
+            scope_queryset(ComplianceAssessment.objects.filter(framework=framework), request.user)
             .order_by('-assessment_date', '-pk')
             .first()
         )
@@ -81,10 +81,13 @@ class SoAReportView(LoginRequiredMixin, View):
                 for item in assessment.items.all()
             }
 
-        # Mappings grouped by requirement — two queries total.
+        # Mappings grouped by requirement — scoped to active tenant/dept.
         mappings = (
-            ControlFrameworkMapping.objects
-            .filter(framework_control__framework=framework)
+            scope_queryset(
+                ControlFrameworkMapping.objects.filter(framework_control__framework=framework),
+                request.user,
+                field='control__owner_dept',
+            )
             .select_related('control', 'framework_control')
         )
         by_requirement = {}

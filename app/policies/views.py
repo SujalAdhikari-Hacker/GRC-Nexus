@@ -83,13 +83,17 @@ class PolicyDetailView(DepartmentScopedMixin, DetailView):
         Nothing here grants write access: edit/delete remain scoped to the
         owning department through ``ChangeScopedMixin``.
         """
-        qs = super().get_queryset()  # owner dept + shares + guardian grants
+        qs = super().get_queryset()  # owner dept/org + shares + guardian grants
         user = self.request.user
-        if not user.is_superuser:
-            audience = (
-                Policy.objects.filter(applies_to_departments=user.department)
-                | Policy.objects.filter(applies_to_departments__isnull=True)
-            )
+        active_org = getattr(self.request, 'organization', None)
+        if not user.is_superuser and not getattr(user, 'is_auditor', False):
+            if active_org is not None:
+                audience = Policy.objects.filter(organization=active_org)
+            else:
+                audience = (
+                    Policy.objects.filter(applies_to_departments=user.department)
+                    | Policy.objects.filter(applies_to_departments__isnull=True, organization__isnull=True)
+                )
             qs = qs | audience
         return qs.distinct()
 
@@ -194,6 +198,9 @@ class PolicyUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
         return reverse_lazy('policies:detail', kwargs={'pk': self.object.pk})
 
     def form_valid(self, form):
+        from core.mixins import _is_tenant_compliance_officer
+        if _is_tenant_compliance_officer(self.request.user) and form.cleaned_data.get('status') == 'approved':
+            raise PermissionDenied('Compliance Officers cannot self-approve policies.')
         # updated_by tracks the last editor; created_by stays as the original creator
         form.instance.updated_by = self.request.user
         response = super().form_valid(form)
@@ -241,8 +248,16 @@ class PolicyTransitionView(ChangeScopedMixin, SingleObjectMixin, View):
             return redirect('policies:detail', pk=policy.pk)
 
         target_status, hod_only, verb = self._ACTIONS[action]
-        if hod_only and not (request.user.is_superuser or request.user.is_hod):
-            raise PermissionDenied('Only a department HOD or superadmin can perform this policy action.')
+        from core.mixins import _is_tenant_compliance_officer
+        if hod_only and (
+            _is_tenant_compliance_officer(request.user)
+            or not (
+                getattr(request.user, 'is_superadmin', False)
+                or getattr(request.user, 'is_lead_auditor', False)
+                or request.user.is_hod
+            )
+        ):
+            raise PermissionDenied('Only a Lead Auditor, HOD, or Superadmin can perform this policy action.')
 
         if not policy.can_transition_to(target_status) or policy.status == target_status:
             messages.error(

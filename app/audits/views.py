@@ -9,6 +9,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.views.generic import (
     CreateView,
+    DeleteView,
     DetailView,
     ListView,
     TemplateView,
@@ -25,9 +26,12 @@ from core.mixins import (
     DepartmentCreateMixin,
     DepartmentPinnedMixin,
     DepartmentScopedMixin,
+    LeadAuditorOrSuperadminMixin,
     SavedViewsMixin,
+    TenantAuditorWriteMixin,
     scope_queryset,
     user_can_change,
+    _is_tenant_compliance_officer,
 )
 from core.media import serve_stored_file
 from core.reports import render_pdf
@@ -48,6 +52,7 @@ from .models import (
     EvidenceItem,
     EvidenceScore,
     EvidenceVersion,
+    ReviewComment,
 )
 
 
@@ -129,7 +134,7 @@ class AuditDetailView(DepartmentScopedMixin, DetailView):
         return ctx
 
 
-class AuditCreateView(DepartmentCreateMixin, DepartmentScopedMixin, CreateView):
+class AuditCreateView(TenantAuditorWriteMixin, DepartmentCreateMixin, DepartmentScopedMixin, CreateView):
     model = Audit
     form_class = AuditForm
     template_name = 'audits/audit_form.html'
@@ -143,7 +148,7 @@ class AuditCreateView(DepartmentCreateMixin, DepartmentScopedMixin, CreateView):
         return initial
 
 
-class AuditUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
+class AuditUpdateView(TenantAuditorWriteMixin, DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
     model = Audit
     form_class = AuditForm
     template_name = 'audits/audit_form.html'
@@ -240,6 +245,7 @@ class EvidenceDetailView(DepartmentScopedMixin, DetailView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['score'] = getattr(self.object, 'scoring', None)
+        ctx['review_comments'] = self.object.review_comments.select_related('author').order_by('created_at')
         return ctx
 
 
@@ -296,7 +302,7 @@ def evidence_version_download(request, pk, version):
     return response
 
 
-class EvidenceScoreCreateView(LoginRequiredMixin, CreateView):
+class EvidenceScoreCreateView(TenantAuditorWriteMixin, LoginRequiredMixin, CreateView):
     model = EvidenceScore
     form_class = EvidenceScoreForm
     template_name = 'audits/evidence_score_form.html'
@@ -304,6 +310,8 @@ class EvidenceScoreCreateView(LoginRequiredMixin, CreateView):
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
+        if not self.test_func():
+            raise PermissionDenied
         self.evidence = get_object_or_404(EvidenceItem, pk=kwargs['evidence_pk'])
         if not user_can_change(request.user, self.evidence):
             raise PermissionDenied
@@ -323,7 +331,7 @@ class EvidenceScoreCreateView(LoginRequiredMixin, CreateView):
         return ctx
 
 
-class EvidenceScoreUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
+class EvidenceScoreUpdateView(TenantAuditorWriteMixin, DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
     model = EvidenceScore
     form_class = EvidenceScoreForm
     template_name = 'audits/evidence_score_form.html'
@@ -391,7 +399,7 @@ class ControlTestListView(DepartmentScopedMixin, CsvExportMixin, ListView):
         return ctx
 
 
-class ControlTestCreateView(DepartmentCreateMixin, DepartmentScopedMixin, CreateView):
+class ControlTestCreateView(TenantAuditorWriteMixin, DepartmentCreateMixin, DepartmentScopedMixin, CreateView):
     model = ControlTest
     form_class = ControlTestForm
     template_name = 'audits/test_form.html'
@@ -414,7 +422,7 @@ class ControlTestCreateView(DepartmentCreateMixin, DepartmentScopedMixin, Create
         return super().form_valid(form)
 
 
-class ControlTestUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
+class ControlTestUpdateView(TenantAuditorWriteMixin, DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
     model = ControlTest
     form_class = ControlTestForm
     template_name = 'audits/test_form.html'
@@ -509,8 +517,13 @@ class FindingDetailView(DepartmentScopedMixin, DetailView):
     context_object_name = 'finding'
     department_field = 'owner_dept'
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['review_comments'] = self.object.review_comments.select_related('author').order_by('created_at')
+        return ctx
 
-class FindingCreateView(DepartmentCreateMixin, DepartmentScopedMixin, CreateView):
+
+class FindingCreateView(TenantAuditorWriteMixin, DepartmentCreateMixin, DepartmentScopedMixin, CreateView):
     model = AuditFinding
     form_class = AuditFindingForm
     template_name = 'audits/finding_form.html'
@@ -529,12 +542,25 @@ class FindingCreateView(DepartmentCreateMixin, DepartmentScopedMixin, CreateView
         return initial
 
 
-class FindingUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
+class FindingUpdateView(TenantAuditorWriteMixin, DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
     model = AuditFinding
     form_class = AuditFindingForm
     template_name = 'audits/finding_form.html'
     success_url = reverse_lazy('audits:finding_list')
     department_field = 'owner_dept'
+
+
+class FindingDeleteView(LeadAuditorOrSuperadminMixin, ChangeScopedMixin, DeleteView):
+    model = AuditFinding
+    template_name = 'core/confirm_delete.html'
+    success_url = reverse_lazy('audits:finding_list')
+    department_field = 'owner_dept'
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['object_verbose_name'] = 'audit finding'
+        ctx['cancel_url'] = reverse_lazy('audits:finding_detail', kwargs={'pk': self.object.pk})
+        return ctx
 
 
 class EvidenceScoreListView(DepartmentScopedMixin, ListView):
@@ -687,10 +713,25 @@ class ActionItemUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView)
 
 @login_required
 @require_POST
+def action_mark_ready(request, pk):
+    action = get_object_or_404(ActionItem, pk=pk)
+    if not user_can_change(request.user, action):
+        raise PermissionDenied
+    action.status = 'ready_for_review'
+    action.updated_by = request.user
+    action.save(update_fields=['status', 'updated_by', 'updated_at'])
+    messages.success(request, f'{action.action_id} marked Ready for Review.')
+    return redirect('audits:action_detail', pk=pk)
+
+
+@login_required
+@require_POST
 def action_mark_complete(request, pk):
     action = get_object_or_404(ActionItem, pk=pk)
     if not user_can_change(request.user, action):
         raise PermissionDenied
+    if _is_tenant_compliance_officer(request.user):
+        raise PermissionDenied('Compliance Officers submit actions as Ready for Review; Auditors mark complete.')
     action.status = 'completed'
     action.progress_percent = 100
     action.completed_date = timezone.localdate()
@@ -701,18 +742,192 @@ def action_mark_complete(request, pk):
 
 @login_required
 @require_POST
+def audit_submit_review(request, pk):
+    """Audit Assistant (or Lead) submits an audit engagement for final Lead Auditor sign-off."""
+    audit = get_object_or_404(Audit, pk=pk)
+    if not user_can_change(request.user, audit):
+        raise PermissionDenied
+    if _is_tenant_compliance_officer(request.user):
+        raise PermissionDenied('Compliance Officers cannot submit audit engagements for sign-off.')
+    audit.status = 'pending_review'
+    audit.submitted_for_review_by = request.user
+    audit.submitted_for_review_at = timezone.now()
+    audit.updated_by = request.user
+    audit.save(update_fields=['status', 'submitted_for_review_by', 'submitted_for_review_at', 'updated_by', 'updated_at'])
+    messages.success(request, f'Audit "{audit.name}" submitted for Lead Auditor final review.')
+    return redirect('audits:detail', pk=pk)
+
+
+@login_required
+@require_POST
+def audit_sign_off(request, pk):
+    """Final approval/sign-off on an audit engagement (Lead Auditor or Superadmin ONLY)."""
+    if not getattr(request.user, 'can_final_approve', False):
+        raise PermissionDenied('Only Lead Auditors or Superadmins may give final audit sign-off.')
+    audit = get_object_or_404(Audit, pk=pk)
+    if not user_can_change(request.user, audit):
+        raise PermissionDenied
+    decision = choice(request.POST.get('decision'), {'approved', 'revision'}, 'decision')
+    notes = text(request.POST.get('sign_off_notes'), 'sign_off_notes', 2000, allow_blank=True, strip=True)
+    if decision == 'approved':
+        audit.status = 'approved'
+        audit.signed_off_by = request.user
+        audit.signed_off_at = timezone.now()
+        audit.sign_off_notes = notes
+        messages.success(request, f'Audit "{audit.name}" formally approved and signed off.')
+    else:
+        audit.status = 'in_progress'
+        audit.sign_off_notes = notes
+        messages.warning(request, f'Audit "{audit.name}" returned to In Progress for revision.')
+    audit.updated_by = request.user
+    audit.save()
+    return redirect('audits:detail', pk=pk)
+
+
+@login_required
+@require_POST
+def evidence_mark_ready(request, pk):
+    """Mark evidence item as Ready for Review (Compliance Officer or Auditor)."""
+    item = get_object_or_404(EvidenceItem, pk=pk)
+    if not user_can_change(request.user, item):
+        raise PermissionDenied
+    item.review_status = 'ready_for_review'
+    item.updated_by = request.user
+    item.save(update_fields=['review_status', 'updated_by', 'updated_at'])
+    messages.success(request, f'Evidence "{item.title}" marked Ready for Review.')
+    return redirect('audits:evidence_detail', pk=pk)
+
+
+@login_required
+@require_POST
+def evidence_prelim_review(request, pk):
+    """Preliminary verification by Audit Assistant (or Lead Auditor / Superadmin)."""
+    item = get_object_or_404(EvidenceItem, pk=pk)
+    if not user_can_change(request.user, item):
+        raise PermissionDenied
+    if _is_tenant_compliance_officer(request.user) or getattr(request.user, 'is_compliance_officer', False):
+        if not (getattr(request.user, 'is_superadmin', False) or getattr(request.user, 'is_auditor', False)):
+            raise PermissionDenied('Compliance Officers cannot verify their own evidence.')
+    decision = choice(request.POST.get('decision'), {'prelim_verified', 'needs_revision'}, 'decision')
+    notes = text(request.POST.get('review_notes'), 'review_notes', 2000, allow_blank=True, strip=True)
+    item.review_status = decision
+    item.prelim_reviewed_by = request.user
+    item.prelim_reviewed_at = timezone.now()
+    item.prelim_review_notes = notes
+    item.updated_by = request.user
+    item.save(update_fields=[
+        'review_status', 'prelim_reviewed_by', 'prelim_reviewed_at',
+        'prelim_review_notes', 'updated_by', 'updated_at',
+    ])
+    if decision == 'prelim_verified':
+        messages.success(request, 'Evidence preliminary verification recorded — ready for Lead Auditor approval.')
+    else:
+        messages.warning(request, 'Evidence flagged as Needs Revision.')
+    return redirect('audits:evidence_detail', pk=pk)
+
+
+@login_required
+@require_POST
+def evidence_approve(request, pk):
+    """Final approval of evidence (Lead Auditor or Superadmin ONLY)."""
+    if not getattr(request.user, 'can_final_approve', False):
+        raise PermissionDenied('Only a Lead Auditor or Superadmin can give final evidence approval.')
+    item = get_object_or_404(EvidenceItem, pk=pk)
+    if not user_can_change(request.user, item):
+        raise PermissionDenied
+    decision = choice(request.POST.get('decision'), {'approved', 'needs_revision'}, 'decision')
+    notes = text(request.POST.get('approval_notes'), 'approval_notes', 2000, allow_blank=True, strip=True)
+    item.review_status = decision
+    item.approved_by = request.user
+    item.approved_at = timezone.now()
+    item.approval_notes = notes
+    item.updated_by = request.user
+    item.save(update_fields=[
+        'review_status', 'approved_by', 'approved_at',
+        'approval_notes', 'updated_by', 'updated_at',
+    ])
+    if decision == 'approved':
+        messages.success(request, f'Evidence "{item.title}" formally approved.')
+    else:
+        messages.warning(request, f'Evidence "{item.title}" returned for revision.')
+    return redirect('audits:evidence_detail', pk=pk)
+
+
+@login_required
+@require_POST
+def evidence_comment(request, pk):
+    """Add a review comment on an EvidenceItem (Auditors & Compliance Officers in org)."""
+    from core.mixins import user_can_access
+    item = get_object_or_404(EvidenceItem, pk=pk)
+    if not user_can_access(request.user, item):
+        raise PermissionDenied
+    body = text(request.POST.get('body'), 'body', 4000, allow_blank=False, strip=True)
+    ReviewComment.objects.create(
+        organization=item.organization,
+        evidence=item,
+        author=request.user,
+        body=body,
+    )
+    messages.success(request, 'Review note posted.')
+    return redirect('audits:evidence_detail', pk=pk)
+
+
+@login_required
+@require_POST
+def finding_submit_review(request, pk):
+    """Audit Assistant submits a finding for Lead Auditor verification/sign-off."""
+    finding = get_object_or_404(AuditFinding, pk=pk)
+    if not user_can_change(request.user, finding):
+        raise PermissionDenied
+    if _is_tenant_compliance_officer(request.user):
+        raise PermissionDenied('Compliance Officers cannot submit audit findings for sign-off.')
+    notes = text(request.POST.get('prelim_notes'), 'prelim_notes', 2000, allow_blank=True, strip=True)
+    finding.verification_status = 'submitted_for_lead'
+    finding.prelim_verified_by = request.user
+    finding.prelim_verified_at = timezone.now()
+    finding.prelim_notes = notes
+    finding.updated_by = request.user
+    finding.save(update_fields=[
+        'verification_status', 'prelim_verified_by', 'prelim_verified_at',
+        'prelim_notes', 'updated_by', 'updated_at',
+    ])
+    messages.success(request, 'Finding submitted for Lead Auditor final verification.')
+    return redirect('audits:finding_detail', pk=pk)
+
+
+@login_required
+@require_POST
+def finding_comment(request, pk):
+    """Add a review/remediation comment on an AuditFinding (Auditors & Compliance Officers in org)."""
+    from core.mixins import user_can_access
+    finding = get_object_or_404(AuditFinding, pk=pk)
+    if not user_can_access(request.user, finding):
+        raise PermissionDenied
+    body = text(request.POST.get('body'), 'body', 4000, allow_blank=False, strip=True)
+    ReviewComment.objects.create(
+        organization=finding.organization,
+        finding=finding,
+        author=request.user,
+        body=body,
+    )
+    messages.success(request, 'Comment posted.')
+    return redirect('audits:finding_detail', pk=pk)
+
+
+@login_required
+@require_POST
 def finding_verify(request, pk):
     """Close the loop on a resolved finding: verify the fix, or reject it.
 
-    Verifying requires a department head or superuser — the person who owns the
-    remediation should not be the only one signing it off. Verification is only
-    offered on a *resolved* finding, and a verified finding is closed in the
-    same step. A rejection sends the finding back to ``in_progress``.
+    Verifying requires a Lead Auditor, Superadmin, or (legacy single-org) HOD.
+    Audit Assistants and Compliance Officers cannot give final verification/sign-off.
     """
     finding = get_object_or_404(AuditFinding, pk=pk)
     if not user_can_change(request.user, finding):
         raise PermissionDenied
-    if not (request.user.is_superuser or request.user.is_hod):
+    if getattr(request.user, 'is_audit_assistant', False) or _is_tenant_compliance_officer(request.user):
+        raise PermissionDenied('Final finding verification requires a Lead Auditor or Superadmin.')
+    if not (getattr(request.user, 'can_final_approve', False) or request.user.is_hod):
         raise PermissionDenied
 
     decision = choice(

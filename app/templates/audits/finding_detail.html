@@ -31,6 +31,9 @@
         {% if finding|can_change:user %}
         <a href="{% url 'audits:finding_update' finding.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
         {% endif %}
+        {% if is_lead_auditor or is_superadmin %}
+        <a href="{% url 'audits:finding_delete' finding.pk %}" class="btn btn-sm btn-outline-danger">Delete</a>
+        {% endif %}
         {% if user.is_superuser %}
         <a href="{% url 'admin:audits_auditfinding_change' finding.pk %}" class="btn btn-sm btn-outline-dark" title="Open in Django admin">Admin</a>
         {% endif %}
@@ -70,9 +73,13 @@
                 <li class="list-group-item d-flex justify-content-between align-items-center">
                     <span class="text-muted">Status</span>
                     {% if finding.verification_status == 'verified' %}<span class="badge bg-success">Verified</span>
+                    {% elif finding.verification_status == 'submitted_for_lead' %}<span class="badge bg-info text-dark">Submitted for Lead Review</span>
                     {% elif finding.verification_status == 'rejected' %}<span class="badge bg-danger">Rejected</span>
                     {% else %}<span class="badge bg-secondary">Pending</span>{% endif %}
                 </li>
+                {% if finding.prelim_verified_by %}
+                <li class="list-group-item d-flex justify-content-between"><span class="text-muted">Submitted by</span><span>{{ finding.prelim_verified_by }}</span></li>
+                {% endif %}
                 <li class="list-group-item d-flex justify-content-between"><span class="text-muted">Verified by</span><span>{{ finding.verified_by|default:"—" }}</span></li>
                 <li class="list-group-item d-flex justify-content-between"><span class="text-muted">Verified at</span><span>{{ finding.verified_at|default:"—" }}</span></li>
                 {% if finding.verification_notes %}
@@ -80,7 +87,7 @@
                 {% endif %}
             </ul>
             {% if finding.awaiting_verification and finding|can_change:user %}
-                {% if user.is_hod or user.is_superuser %}
+                {% if can_final_approve or user.is_hod and not is_audit_assistant and not is_compliance_officer %}
             <div class="card-body border-top">
                 <form method="post" action="{% url 'audits:finding_verify' finding.pk %}">
                     {% csrf_token %}
@@ -90,6 +97,15 @@
                         <button name="decision" value="verified" class="btn btn-sm btn-success flex-grow-1">Verify &amp; close</button>
                         <button name="decision" value="rejected" class="btn btn-sm btn-outline-danger flex-grow-1">Reject</button>
                     </div>
+                </form>
+            </div>
+                {% elif is_audit_assistant %}
+            <div class="card-body border-top">
+                <form method="post" action="{% url 'audits:finding_submit_review' finding.pk %}">
+                    {% csrf_token %}
+                    <label class="form-label small mb-1" for="prelim_notes">Preliminary review notes</label>
+                    <textarea name="prelim_notes" id="prelim_notes" rows="2" class="form-control form-control-sm mb-2" placeholder="Notes for Lead Auditor sign-off..."></textarea>
+                    <button type="submit" class="btn btn-sm btn-primary w-100"><i class="bi bi-send-check"></i> Submit for Lead Review</button>
                 </form>
             </div>
                 {% endif %}
@@ -161,6 +177,41 @@
                     </tbody>
                 </table>
             </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mt-1">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header bg-white">
+                <strong><i class="bi bi-chat-left-text"></i> Auditor &amp; Client Comments ({{ review_comments|length }})</strong>
+            </div>
+            <ul class="list-group list-group-flush">
+                {% for c in review_comments %}
+                    <li class="list-group-item small">
+                        <div class="d-flex justify-content-between">
+                            <span>
+                                <strong>{{ c.author.username|default:"System" }}</strong>
+                                {% if c.author %}<span class="badge bg-light text-dark border ms-1">{{ c.author.role_label }}</span>{% endif %}
+                            </span>
+                            <span class="text-muted">{{ c.created_at|date:"M d, Y H:i" }}</span>
+                        </div>
+                        <div class="mt-1">{{ c.body|linebreaksbr }}</div>
+                    </li>
+                {% empty %}
+                    <li class="list-group-item text-muted text-center small py-3">No comments yet.</li>
+                {% endfor %}
+            </ul>
+            {% if finding|can_access:user %}
+            <div class="card-footer bg-white">
+                <form method="post" action="{% url 'audits:finding_comment' finding.pk %}" class="d-flex gap-2">
+                    {% csrf_token %}
+                    <input type="text" name="body" class="form-control form-control-sm" placeholder="Reply to auditor or post remediation note..." required>
+                    <button type="submit" class="btn btn-sm btn-dark text-nowrap">Post Comment</button>
+                </form>
+            </div>
+            {% endif %}
         </div>
     </div>
 </div>

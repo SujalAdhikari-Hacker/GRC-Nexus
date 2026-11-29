@@ -17,6 +17,13 @@
         <small class="text-muted">{{ ticket.get_source_display }} · {{ ticket.owner_dept.name }}</small>
     </div>
     <div class="d-flex gap-2">
+        {% if ticket|can_change:user and ticket.status != 'ready_for_review' and ticket.status != 'resolved' and ticket.status != 'closed' %}
+        <form class="m-0" method="post" action="{% url 'tickets:update_status' ticket.pk %}">
+            {% csrf_token %}
+            <input type="hidden" name="status" value="ready_for_review">
+            <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-send-check"></i> Ready for Review</button>
+        </form>
+        {% endif %}
         {% if ticket|can_change:user %}
         <a href="{% url 'tickets:update' ticket.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
         {% endif %}
@@ -98,7 +105,7 @@
         {% endif %}
 
         {% if ticket|can_change:user %}
-            {% if user.is_hod or user.is_superuser %}
+            {% if is_superadmin or is_lead_auditor or user.is_hod and not is_compliance_officer %}
             <div class="card mb-3">
                 <div class="card-header bg-white"><strong>Assign to user</strong></div>
                 <div class="card-body">

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{% if form.instance.pk %}Edit {{ form.instance.name }}{% else %}Onboard Client Organization{% endif %}{% endblock %}
+{% block breadcrumb %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb mb-0">
+    <li class="breadcrumb-item"><a href="{% url 'core:portfolio' %}">Portfolio</a></li>
+    <li class="breadcrumb-item active">{% if form.instance.pk %}Edit Client{% else %}Onboard Client Organization{% endif %}</li>
+  </ol>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card">
+            <div class="card-header bg-white">
+                <h5 class="mb-0">
+                    <i class="bi bi-building-add"></i>
+                    {% if form.instance.pk %}Edit Client Organization{% else %}Onboard Client Organization{% endif %}
+                </h5>
+            </div>
+            <div class="card-body">
+                <form method="post">
+                    {% csrf_token %}
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="{{ form.name.id_for_label }}">Organization Name</label>
+                            {{ form.name }}
+                            {% for err in form.name.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="{{ form.industry.id_for_label }}">Industry</label>
+                            {{ form.industry }}
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="{{ form.status.id_for_label }}">Engagement Status</label>
+                            {{ form.status }}
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="{{ form.contact_email.id_for_label }}">Primary Client Contact Email</label>
+                            {{ form.contact_email }}
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label">Assigned GRC Frameworks</label>
+                            <div class="border rounded p-3 bg-light" style="max-height: 220px; overflow-y: auto;">
+                                {{ form.assigned_frameworks }}
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label" for="{{ form.notes.id_for_label }}">Engagement Notes</label>
+                            {{ form.notes }}
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-end gap-2 mt-4">
+                        <a href="{% url 'core:portfolio' %}" class="btn btn-outline-secondary">Cancel</a>
+                        <button type="submit" class="btn btn-primary">
+                            {% if form.instance.pk %}Save Changes{% else %}Create &amp; Enter Workspace{% endif %}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}Team & Access · {{ org.name }}{% endblock %}
+{% block breadcrumb %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb mb-0">
+    <li class="breadcrumb-item"><a href="{% url 'core:portfolio' %}">Portfolio</a></li>
+    <li class="breadcrumb-item active">{{ org.name }} · Members</li>
+  </ol>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h4 class="mb-0"><i class="bi bi-people"></i> Organization Team &amp; Invites — {{ org.name }}</h4>
+        <small class="text-muted">Assign Audit Assistants or invite a Compliance Officer locked exclusively to {{ org.name }}.</small>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{% url 'core:org_frameworks' org.pk %}" class="btn btn-sm btn-outline-dark">
+            <i class="bi bi-diagram-3"></i> Frameworks Scope
+        </a>
+        <a href="{% url 'core:portfolio' %}" class="btn btn-sm btn-outline-secondary">Back to Portfolio</a>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="card">
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <strong>Current Members ({{ memberships|length }})</strong>
+                <span class="badge bg-light text-dark border">{{ org.industry|default:"Client" }}</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover mb-0 align-middle">
+                    <thead class="table-light">
+                        <tr>
+                            <th>User</th>
+                            <th>Role in Organization</th>
+                            <th>Invited By</th>
+                            <th class="text-end">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for m in memberships %}
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">{{ m.user.get_full_name|default:m.user.username }}</div>
+                                <small class="text-muted">{{ m.user.username }}{% if m.user.email %} · {{ m.user.email }}{% endif %}</small>
+                            </td>
+                            <td>
+                                <span class="badge {% if m.role_in_org == 'LEAD_AUDITOR' %}bg-primary{% elif m.role_in_org == 'AUDIT_ASSISTANT' %}bg-info text-dark{% else %}bg-success{% endif %}">
+                                    {{ m.get_role_in_org_display }}
+                                </span>
+                            </td>
+                            <td class="small text-muted">{{ m.invited_by.username|default:"—" }}</td>
+                            <td class="text-end">
+                                {% if m.user_id != user.pk or is_superadmin %}
+                                <form method="post" class="m-0 d-inline">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="remove">
+                                    <input type="hidden" name="member_id" value="{{ m.pk }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                                </form>
+                                {% else %}
+                                    <span class="small text-muted">Owner</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr><td colspan="4" class="text-center text-muted py-4">No members assigned yet.</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        {% if available_auditors %}
+        <div class="card mt-3">
+            <div class="card-header bg-white"><strong>Assign Existing Audit Assistant / Lead Auditor</strong></div>
+            <div class="card-body">
+                <form method="post" class="row g-2 align-items-end">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="assign_existing">
+                    <div class="col-md-8">
+                        <label class="form-label small text-muted" for="id_existing_user">Select Auditor</label>
+                        <select id="id_existing_user" name="user_id" class="form-select form-select-sm" required>
+                            {% for a in available_auditors %}
+                                <option value="{{ a.pk }}">{{ a.username }} — {{ a.get_full_name|default:a.email }} ({{ a.role_label }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <button type="submit" class="btn btn-sm btn-dark w-100">Assign to {{ org.name }}</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card">
+            <div class="card-header bg-white">
+                <strong><i class="bi bi-person-plus"></i> Invite / Provision New User</strong>
+            </div>
+            <div class="card-body">
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="invite_new">
+                    <div class="mb-2">
+                        <label class="form-label small" for="{{ invite_form.role.id_for_label }}">Role</label>
+                        {{ invite_form.role }}
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small" for="{{ invite_form.username.id_for_label }}">Username</label>
+                        {{ invite_form.username }}
+                        {% for err in invite_form.username.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small" for="{{ invite_form.first_name.id_for_label }}">First Name</label>
+                            {{ invite_form.first_name }}
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small" for="{{ invite_form.last_name.id_for_label }}">Last Name</label>
+                            {{ invite_form.last_name }}
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small" for="{{ invite_form.email.id_for_label }}">Work Email</label>
+                        {{ invite_form.email }}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small" for="{{ invite_form.password.id_for_label }}">Initial Password</label>
+                        {{ invite_form.password }}
+                        <div class="form-text small">{{ invite_form.password.help_text }}</div>
+                        {% for err in invite_form.password.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-primary w-100">Create Account &amp; Assign to Client</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

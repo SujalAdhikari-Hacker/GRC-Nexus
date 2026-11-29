@@ -55,6 +55,56 @@
         </div>
 
         <div class="card mt-3">
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <strong>Lead Auditor Sign-Off</strong>
+                <span class="badge {% if audit.status == 'approved' %}bg-success{% elif audit.status == 'pending_review' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">
+                    {{ audit.get_status_display }}
+                </span>
+            </div>
+            <div class="card-body small">
+                {% if audit.signed_off_by %}
+                    <div class="mb-2 text-success">
+                        <i class="bi bi-patch-check-fill"></i>
+                        Signed off by <strong>{{ audit.signed_off_by.username }}</strong>
+                        {% if audit.signed_off_at %}on {{ audit.signed_off_at|date:"M d, Y H:i" }}{% endif %}
+                    </div>
+                    {% if audit.sign_off_notes %}<div class="text-muted mb-2">{{ audit.sign_off_notes|linebreaksbr }}</div>{% endif %}
+                {% elif audit.submitted_for_review_by %}
+                    <div class="mb-2 text-muted">
+                        Submitted for review by <strong>{{ audit.submitted_for_review_by.username }}</strong>
+                        {% if audit.submitted_for_review_at %}on {{ audit.submitted_for_review_at|date:"M d, Y H:i" }}{% endif %}.
+                    </div>
+                {% endif %}
+
+                {% if can_final_approve %}
+                    <form method="post" action="{% url 'audits:audit_sign_off' audit.pk %}">
+                        {% csrf_token %}
+                        <textarea name="sign_off_notes" rows="2" class="form-control form-control-sm mb-2" placeholder="Final sign-off / review notes..."></textarea>
+                        <div class="d-flex gap-2">
+                            <button type="submit" name="decision" value="approved" class="btn btn-sm btn-success flex-grow-1">
+                                <i class="bi bi-patch-check"></i> Final Approve &amp; Sign-Off
+                            </button>
+                            <button type="submit" name="decision" value="revision" class="btn btn-sm btn-outline-warning">
+                                Return
+                            </button>
+                        </div>
+                    </form>
+                {% elif is_audit_assistant and audit.status != 'approved' and audit.status != 'pending_review' %}
+                    <form method="post" action="{% url 'audits:audit_submit_review' audit.pk %}" class="m-0">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-sm btn-primary w-100">
+                            <i class="bi bi-send-check"></i> Submit for Lead Auditor Review
+                        </button>
+                    </form>
+                {% elif is_audit_assistant %}
+                    <span class="text-muted">Awaiting Lead Auditor final sign-off.</span>
+                {% else %}
+                    <span class="text-muted">External auditor sign-off panel.</span>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="card mt-3">
             <div class="card-header bg-white"><strong>Frameworks in scope</strong></div>
             <div class="card-body">
                 {% for fw in audit.frameworks.all %}
@@ -117,7 +167,7 @@
         <div class="card mt-3">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <strong>Evidence items ({{ evidence_items|length }})</strong>
-                {% if audit|can_change:user %}
+                {% if audit|can_change:user or is_compliance_officer and audit|can_access:user %}
                 <a href="{% url 'audits:evidence_create' %}?audit={{ audit.pk }}" class="btn btn-sm btn-primary">+ Add evidence</a>
                 {% endif %}
             </div>

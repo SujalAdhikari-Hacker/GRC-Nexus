@@ -10,9 +10,18 @@
 <div class="welcome-banner mb-4">
     <div class="welcome-copy">
         <div class="welcome-eyebrow">
-            {% if user.is_superuser %}
-                <span class="badge bg-info text-dark">Superadmin</span>
-                <span>Organization-wide posture</span>
+            {% if is_superadmin %}
+                <span class="badge bg-danger">Superadmin</span>
+                <span>{% if active_organization %}Client Workspace · {{ active_organization.name }}{% else %}Organization-wide posture{% endif %}</span>
+            {% elif is_lead_auditor %}
+                <span class="badge bg-primary">Lead Auditor</span>
+                <span>{% if active_organization %}Active Client · {{ active_organization.name }}{% else %}Portfolio Workspace{% endif %}</span>
+            {% elif is_audit_assistant %}
+                <span class="badge bg-info text-dark">Audit Assistant</span>
+                <span>{% if active_organization %}Assigned Client · {{ active_organization.name }}{% else %}Portfolio Workspace{% endif %}</span>
+            {% elif is_compliance_officer and active_organization %}
+                <span class="badge bg-success">Compliance Officer</span>
+                <span>{{ active_organization.name }} · Client Compliance Portal</span>
             {% elif user.is_hod %}
                 <span class="badge bg-info text-dark">HOD · {{ user.department.name|default:"Department" }}</span>
                 <span>Department posture &amp; approvals</span>
@@ -23,22 +32,92 @@
         </div>
         <h2 class="welcome-title">Welcome back, {{ user.get_full_name|default:user.username }}</h2>
         <p class="welcome-subtitle mb-0">
-            Track open actions, review risk posture, and jump straight into what needs attention today.
+            {% if active_organization %}
+                Managing GRC posture, controls, evidence &amp; audits for <strong>{{ active_organization.name }}</strong>.
+            {% else %}
+                Track open actions, review risk posture, and jump straight into what needs attention today.
+            {% endif %}
         </p>
     </div>
     <div class="welcome-actions">
+        {% if is_compliance_officer %}
+        <a href="{% url 'audits:evidence_create' %}" class="btn btn-sm btn-success">
+            <i class="bi bi-cloud-upload me-1"></i>Upload Evidence
+        </a>
+        {% endif %}
+        {% if can_switch_organizations %}
+        <a href="{% url 'core:portfolio' %}" class="btn btn-sm btn-outline-dark">
+            <i class="bi bi-buildings me-1"></i>Portfolio
+        </a>
+        {% endif %}
         <a href="{% url 'tickets:my_tickets' %}" class="btn btn-sm btn-outline-dark">
             <i class="bi bi-person-check me-1"></i>My Tickets
             {% if ticket_my_count %}<span class="badge bg-info ms-1">{{ ticket_my_count }}</span>{% endif %}
-        </a>
-        <a href="{% url 'incidents:create' %}" class="btn btn-sm btn-outline-dark">
-            <i class="bi bi-fire me-1"></i>Report Incident
         </a>
         <a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">
             <i class="bi bi-file-earmark-pdf me-1"></i>Executive Report
         </a>
     </div>
 </div>
+
+{% if is_compliance_officer and active_organization %}
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="card h-100">
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <strong><i class="bi bi-folder-check text-primary"></i> Evidence to Submit / Revise ({{ client_evidence_action_count|default:0 }})</strong>
+                <a href="{% url 'audits:evidence_create' %}" class="btn btn-sm btn-outline-primary">+ Upload</a>
+            </div>
+            <ul class="list-group list-group-flush">
+                {% for ev in client_evidence_action_needed %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center small">
+                        <a href="{% url 'audits:evidence_detail' ev.pk %}">{{ ev.title|truncatechars:38 }}</a>
+                        <span class="badge {% if ev.review_status == 'needs_revision' %}bg-danger{% else %}bg-secondary{% endif %}">{{ ev.get_review_status_display }}</span>
+                    </li>
+                {% empty %}
+                    <li class="list-group-item text-muted small text-center py-3">All evidence items submitted for review.</li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card h-100">
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <strong><i class="bi bi-exclamation-diamond text-warning"></i> Audit Findings ({{ client_open_audit_findings_count|default:0 }})</strong>
+                <a href="{% url 'audits:finding_list' %}" class="small text-muted">View all</a>
+            </div>
+            <ul class="list-group list-group-flush">
+                {% for af in client_open_audit_findings %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center small">
+                        <a href="{% url 'audits:finding_detail' af.pk %}">{{ af.title|truncatechars:36 }}</a>
+                        <span class="badge {% if af.sla_breached %}bg-danger{% else %}bg-light text-dark border{% endif %}">{{ af.due_date|default:"No SLA" }}</span>
+                    </li>
+                {% empty %}
+                    <li class="list-group-item text-muted small text-center py-3">No open audit findings.</li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card h-100">
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <strong><i class="bi bi-list-task text-success"></i> Remediation Tasks ({{ client_open_actions_count|default:0 }})</strong>
+                <span class="badge bg-primary">{{ client_avg_compliance|default:0 }}% Readiness</span>
+            </div>
+            <ul class="list-group list-group-flush">
+                {% for act in client_open_actions %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center small">
+                        <a href="{% url 'audits:action_detail' act.pk %}"><code>{{ act.action_id }}</code> {{ act.title|truncatechars:28 }}</a>
+                        <span class="badge" style="background:{{ act.status_color }}; color:#fff;">{{ act.get_status_display }}</span>
+                    </li>
+                {% empty %}
+                    <li class="list-group-item text-muted small text-center py-3">No open remediation tasks.</li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+</div>
+{% endif %}
 
 {# ─────────────── HERO STAT CARDS ─────────────── #}
 <div class="row g-3 mb-4">

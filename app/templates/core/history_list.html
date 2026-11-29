@@ -19,7 +19,7 @@
         </small>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <a href="{% url 'core:history_export' %}?format=csv{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if selected_actor %}&actor={{ selected_actor|urlencode }}{% endif %}{% if selected_model %}&model={{ selected_model|urlencode }}{% endif %}{% if selected_action %}&action={{ selected_action|urlencode }}{% endif %}{% if selected_source %}&source={{ selected_source|urlencode }}{% endif %}{% if date_from %}&from={{ date_from|urlencode }}{% endif %}{% if date_to %}&to={{ date_to|urlencode }}{% endif %}" class="btn btn-sm btn-outline-dark">
+        <a href="{% url 'core:history_export' %}?format=csv{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if selected_actor %}&actor={{ selected_actor|urlencode }}{% endif %}{% if selected_org %}&org={{ selected_org|urlencode }}{% endif %}{% if selected_model %}&model={{ selected_model|urlencode }}{% endif %}{% if selected_action %}&action={{ selected_action|urlencode }}{% endif %}{% if selected_source %}&source={{ selected_source|urlencode }}{% endif %}{% if date_from %}&from={{ date_from|urlencode }}{% endif %}{% if date_to %}&to={{ date_to|urlencode }}{% endif %}" class="btn btn-sm btn-outline-dark">
             <i class="bi bi-filetype-csv"></i> Export CSV
         </a>
         <a href="{% url 'core:history_export' %}?format=log" class="btn btn-sm btn-outline-dark">
@@ -41,9 +41,18 @@
 <div class="card mb-3">
     <div class="card-body py-2">
         <form method="get" class="row g-2 align-items-end">
-            <div class="col-md-3">
+            <div class="col-md-2">
                 <label class="form-label small text-muted mb-1" for="id_q">Search</label>
-                <input id="id_q" type="text" name="q" class="form-control form-control-sm" placeholder="User, record, path, IP, req ID..." value="{{ search_query }}">
+                <input id="id_q" type="text" name="q" class="form-control form-control-sm" placeholder="User, org, path, IP..." value="{{ search_query }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="id_org">Organization</label>
+                <select id="id_org" name="org" class="form-select form-select-sm">
+                    <option value="">All clients</option>
+                    {% for oid, oname in org_choices %}
+                        <option value="{{ oid }}" {% if selected_org == oid|stringformat:"s" %}selected{% endif %}>{{ oname }}</option>
+                    {% endfor %}
+                </select>
             </div>
             <div class="col-md-2">
                 <label class="form-label small text-muted mb-1" for="id_actor">Who (User)</label>
@@ -190,8 +199,11 @@
                             {% else %}
                                 <span class="text-muted">Internal / CLI</span>
                             {% endif %}
+                            {% if entry.organization_name %}
+                                <div class="mt-1"><span class="badge bg-info text-dark"><i class="bi bi-building"></i> {{ entry.organization_name }}</span></div>
+                            {% endif %}
                             {% if entry.record_department %}
-                                <div class="text-muted mt-1"><i class="bi bi-building"></i> {{ entry.record_department }}</div>
+                                <div class="text-muted mt-1"><i class="bi bi-diagram-2"></i> {{ entry.record_department }}</div>
                             {% endif %}
                         </td>
                         <td class="small text-nowrap">

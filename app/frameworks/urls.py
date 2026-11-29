@@ -4,7 +4,7 @@ from .views import (
     ComplianceAssessmentListView, ComplianceAssessmentDetailView,
     ComplianceAssessmentCreateView, ComplianceAssessmentUpdateView,
     ComplianceAssessmentItemUpdateView, assessment_item_quick_status,
-    FrameworkCreateView, FrameworkUpdateView,
+    FrameworkCreateView, FrameworkUpdateView, FrameworkDeleteView,
     FrameworkControlCreateView, FrameworkControlUpdateView,
 )
 from .soa import SoAReportView
@@ -30,5 +30,6 @@ urlpatterns = [
 
     # Framework detail routes (must come AFTER static paths)
     path('<int:pk>/edit/', FrameworkUpdateView.as_view(), name='update'),
+    path('<int:pk>/delete/', FrameworkDeleteView.as_view(), name='delete'),
     path('<int:pk>/', FrameworkDetailView.as_view(), name='detail'),
 ]

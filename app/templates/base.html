@@ -72,18 +72,28 @@
 
             {# ==================== WORKSPACE ==================== #}
             <div class="sidebar-section-head">Workspace</div>
+            {% if is_superadmin %}
+            <a href="{% url 'core:platform_dashboard' %}" class="sidebar-link d-flex {% if ns == 'core' and 'platform' in urlname %}active{% endif %}">
+                <i class="bi bi-shield-lock"></i><span>Platform Admin</span>
+            </a>
+            {% endif %}
+            {% if can_switch_organizations %}
+            <a href="{% url 'core:portfolio' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'portfolio' or ns == 'core' and 'org_' in urlname %}active{% endif %}">
+                <i class="bi bi-buildings"></i><span>Client Portfolio</span>
+            </a>
+            {% endif %}
             <a href="{% url 'core:dashboard' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'dashboard' %}active{% endif %}">
-                <i class="bi bi-grid-1x2"></i><span>Dashboard</span>
+                <i class="bi bi-grid-1x2"></i><span>{% if is_compliance_officer %}Compliance Portal{% else %}Dashboard{% endif %}</span>
             </a>
             <a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener" class="sidebar-link d-flex">
                 <i class="bi bi-file-earmark-pdf"></i><span>Executive Report</span>
             </a>
-            {% if user.is_superuser %}
+            {% if is_superadmin %}
             <a href="{% url 'core:history' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'history' %}active{% endif %}">
                 <i class="bi bi-clock-history"></i><span>Audit Logs</span>
             </a>
             {% endif %}
-            {% if user.is_hod or user.is_superuser %}
+            {% if not is_compliance_officer and user.is_hod or is_superadmin or is_lead_auditor %}
             <a href="{% url 'core:data_exchange' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'data_exchange' %}active{% endif %}">
                 <i class="bi bi-arrow-left-right"></i><span>Import / Export</span>
             </a>
@@ -95,10 +105,12 @@
                 <i class="bi bi-hdd-stack"></i><span>Assets</span>
                 {% if notif_assets %}<span class="sidebar-badge sidebar-badge-amber" title="Asset notifications">{{ notif_assets }}</span>{% endif %}
             </a>
+            {% if not is_compliance_officer %}
             <a href="{% url 'vendors:list' %}" class="sidebar-link d-flex {% if ns == 'vendors' %}active{% endif %}">
                 <i class="bi bi-truck"></i><span>Vendors</span>
                 {% if notif_vendors %}<span class="sidebar-badge sidebar-badge-amber" title="Vendor notifications">{{ notif_vendors }}</span>{% endif %}
             </a>
+            {% endif %}
             <a href="{% url 'policies:list' %}" class="sidebar-link d-flex {% if ns == 'policies' %}active{% endif %}">
                 <i class="bi bi-file-earmark-text"></i><span>Policies</span>
                 {% if notif_policies %}<span class="sidebar-badge sidebar-badge-amber" title="Policy notifications">{{ notif_policies }}</span>{% endif %}
@@ -117,6 +129,7 @@
             <a href="{% url 'frameworks:list' %}" class="sidebar-link d-flex {% if ns == 'frameworks' %}active{% endif %}">
                 <i class="bi bi-diagram-3"></i><span>Frameworks</span>
             </a>
+            {% if not is_compliance_officer %}
             <a href="{% url 'vulnerabilities:finding_list' %}" class="sidebar-link d-flex {% if ns == 'vulnerabilities' %}active{% endif %}">
                 <i class="bi bi-bug"></i><span>Vulnerabilities</span>
             </a>
@@ -124,28 +137,31 @@
                 <i class="bi bi-speedometer"></i><span>KRIs</span>
                 {% if notif_kris %}<span class="sidebar-badge sidebar-badge-amber" title="KRI notifications">{{ notif_kris }}</span>{% endif %}
             </a>
+            {% endif %}
 
             {# ==================== ASSURANCE & OPERATIONS ==================== #}
             <div class="sidebar-section-head">Assurance &amp; Ops</div>
             <a href="{% url 'audits:list' %}" class="sidebar-link d-flex {% if ns == 'audits' %}active{% endif %}">
-                <i class="bi bi-clipboard-check"></i><span>Audits</span>
+                <i class="bi bi-clipboard-check"></i><span>{% if is_compliance_officer %}Audits &amp; Evidence{% else %}Audits{% endif %}</span>
                 {% if notif_findings %}<span class="sidebar-badge sidebar-badge-amber" title="Audit &amp; finding notifications">{{ notif_findings }}</span>{% endif %}
             </a>
             <a href="{% url 'tickets:list' %}" class="sidebar-link d-flex {% if ns == 'tickets' %}active{% endif %}">
                 <i class="bi bi-ticket-detailed"></i>
-                <span>Tickets{% if my_tickets_count %}<span class="sidebar-dot" title="{{ my_tickets_count }} assigned to you"></span>{% endif %}</span>
+                <span>Tasks &amp; Tickets{% if my_tickets_count %}<span class="sidebar-dot" title="{{ my_tickets_count }} assigned to you"></span>{% endif %}</span>
                 {% if open_tickets_count %}<span class="sidebar-badge">{{ open_tickets_count }}</span>{% endif %}
             </a>
             <a href="{% url 'incidents:list' %}" class="sidebar-link d-flex {% if ns == 'incidents' %}active{% endif %}">
                 <i class="bi bi-fire"></i><span>Incidents</span>
                 {% if open_incidents_count %}<span class="sidebar-badge {% if open_incidents_critical %}bg-danger{% else %}sidebar-badge-amber{% endif %}" title="{{ open_incidents_count }} open incident{{ open_incidents_count|pluralize }}">{{ open_incidents_count }}</span>{% endif %}
             </a>
+            {% if not is_compliance_officer %}
             <a href="{% url 'threatintel:overview' %}" class="sidebar-link d-flex {% if ns == 'threatintel' %}active{% endif %}">
                 <i class="bi bi-radar"></i><span>Threat Intel</span>
             </a>
+            {% endif %}
 
             {# ==================== ADMINISTRATION ==================== #}
-            {% if user.is_hod or user.is_superuser %}
+            {% if is_superadmin or is_lead_auditor or user.is_hod and not is_compliance_officer %}
             <div class="sidebar-section-head">Administration</div>
             <a href="{% url 'core:users_list' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'users_list' or ns == 'core' and urlname == 'user_create' or ns == 'core' and urlname == 'user_update' or ns == 'core' and 'department' in urlname or ns == 'core' and urlname == 'roles_permissions' or ns == 'core' and urlname == 'service_runs' %}active{% endif %}">
                 <i class="bi bi-people"></i><span>Team &amp; Access</span>
@@ -159,9 +175,7 @@
             <div class="user-info">
                 <div class="user-name">{{ user.username }}</div>
                 <div class="user-role">
-                    {% if user.is_superuser %}Superadmin
-                    {% elif user.is_hod %}HOD · {{ user.department.name|default:"—" }}
-                    {% else %}{{ user.department.name|default:"—" }}{% endif %}
+                    {{ user.role_label }}{% if active_organization %} · {{ active_organization.name|truncatechars:18 }}{% endif %}
                 </div>
             </div>
             <button type="button" class="btn-icon" data-theme-toggle title="Toggle theme" aria-label="Toggle colour theme">
@@ -184,6 +198,50 @@
                 {% endblock %}
             </div>
             <div class="topbar-actions">
+                {% if can_switch_organizations %}
+                <div class="dropdown">
+                    <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle d-flex align-items-center gap-1"
+                            data-bs-toggle="dropdown" aria-expanded="false" id="companySwitcherBtn" title="Switch active client organization">
+                        <i class="bi bi-buildings"></i>
+                        <span class="d-none d-md-inline">{% if active_organization %}{{ active_organization.name|truncatechars:22 }}{% elif is_superadmin %}Global Platform{% else %}Select Client...{% endif %}</span>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="companySwitcherBtn" style="min-width: 240px;">
+                        <li class="dropdown-header small text-uppercase">Active Client Organization</li>
+                        {% for org_opt in accessible_organizations %}
+                        <li>
+                            <form method="post" action="{% url 'core:org_switch' %}" class="m-0">
+                                {% csrf_token %}
+                                <input type="hidden" name="organization_id" value="{{ org_opt.pk }}">
+                                <button type="submit" class="dropdown-item d-flex justify-content-between align-items-center {% if active_organization and active_organization.pk == org_opt.pk %}active{% endif %}">
+                                    <span>{{ org_opt.name }}</span>
+                                    {% if active_organization and active_organization.pk == org_opt.pk %}<i class="bi bi-check2"></i>{% endif %}
+                                </button>
+                            </form>
+                        </li>
+                        {% empty %}
+                        <li><span class="dropdown-item-text small text-muted">No organizations assigned</span></li>
+                        {% endfor %}
+                        {% if is_superadmin %}
+                        <li><hr class="dropdown-divider"></li>
+                        <li>
+                            <form method="post" action="{% url 'core:org_switch' %}" class="m-0">
+                                {% csrf_token %}
+                                <input type="hidden" name="organization_id" value="global">
+                                <button type="submit" class="dropdown-item {% if not active_organization %}active{% endif %}">
+                                    <i class="bi bi-globe me-1"></i> Global Platform View
+                                </button>
+                            </form>
+                        </li>
+                        {% endif %}
+                        <li><hr class="dropdown-divider"></li>
+                        <li><a class="dropdown-item small" href="{% url 'core:portfolio' %}"><i class="bi bi-grid me-1"></i> Open Client Portfolio</a></li>
+                    </ul>
+                </div>
+                {% elif active_organization %}
+                <span class="badge bg-light text-dark border d-none d-md-inline-flex align-items-center gap-1" title="Assigned Organization">
+                    <i class="bi bi-building"></i> {{ active_organization.name|truncatechars:24 }}
+                </span>
+                {% endif %}
                 <button type="button" class="topbar-search" data-palette-open aria-label="Open search">
                     <i class="bi bi-search" aria-hidden="true"></i>
                     <span class="search-placeholder">Search...</span>
@@ -238,14 +296,15 @@
                             <div class="name">{{ user.get_full_name|default:user.username }}</div>
                             <div class="email">{{ user.email|default:"—" }}</div>
                         </div>
-                        {% if user.is_hod or user.is_superuser %}
+                        {% if is_superadmin or is_lead_auditor or user.is_hod and not is_compliance_officer %}
                         <a href="{% url 'core:notification_compose' %}" class="user-menu-item"><i class="bi bi-megaphone"></i><span>Send notification</span></a>
                         <a href="{% url 'core:users_list' %}" class="user-menu-item"><i class="bi bi-people"></i><span>Users</span></a>
                         <a href="{% url 'core:departments_list' %}" class="user-menu-item"><i class="bi bi-building"></i><span>Departments</span></a>
                         <a href="{% url 'core:roles_permissions' %}" class="user-menu-item"><i class="bi bi-shield-lock"></i><span>Roles &amp; Permissions</span></a>
                         <div class="user-menu-divider"></div>
                         {% endif %}
-                        {% if user.is_superuser %}
+                        {% if is_superadmin %}
+                        <a href="{% url 'core:platform_dashboard' %}" class="user-menu-item"><i class="bi bi-shield-lock"></i><span>Platform Admin</span></a>
                         <a href="{% url 'admin:index' %}" class="user-menu-item"><i class="bi bi-gear"></i><span>Django Admin</span></a>
                         <div class="user-menu-divider"></div>
                         {% endif %}
@@ -288,7 +347,7 @@
             <div class="app-footer-links">
                 <a href="{% url 'core:help' %}">Help</a>
                 <a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener">Executive Report</a>
-                {% if user.is_superuser %}<a href="{% url 'core:history' %}">Audit Logs</a>{% endif %}
+                {% if is_superadmin %}<a href="{% url 'core:history' %}">Audit Logs</a>{% endif %}
                 <a href="{% url 'core:settings' %}">Settings</a>
             </div>
             <div class="app-footer-copy">

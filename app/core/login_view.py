@@ -8,6 +8,7 @@ import time
 
 from django.contrib.auth.views import LoginView as DjangoLoginView
 from django.shortcuts import redirect
+from django.urls import reverse
 
 from .login_throttle import clear_failures
 from .middleware import (
@@ -55,3 +56,15 @@ class ThrottledLoginView(DjangoLoginView):
             return redirect('core:mfa_verify')
         self.request.session['mfa_verified'] = True
         return response
+
+    def get_success_url(self):
+        redirect_to = self.get_redirect_url()
+        if redirect_to:
+            return redirect_to
+        user = getattr(self.request, 'user', None)
+        if user is not None and getattr(user, 'is_authenticated', False):
+            if getattr(user, 'is_superadmin', False):
+                return reverse('core:platform_dashboard')
+            if getattr(user, 'is_auditor', False):
+                return reverse('core:portfolio')
+        return super().get_success_url()

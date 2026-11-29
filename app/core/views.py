@@ -5,7 +5,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import Group
 from django.db.models import Count, Exists, OuterRef, Q
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views.generic import CreateView, ListView, TemplateView, UpdateView
@@ -47,9 +47,19 @@ def _severity_band(score):
 class DashboardView(LoginRequiredMixin, TemplateView):
     template_name = 'core/dashboard.html'
 
+    def dispatch(self, request, *args, **kwargs):
+        if (
+            request.user.is_authenticated
+            and getattr(request.user, 'is_auditor', False)
+            and getattr(request, 'organization', None) is None
+        ):
+            return redirect('core:portfolio')
+        return super().dispatch(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         user = self.request.user
+        active_org = getattr(self.request, 'organization', None)
 
         # Refresh ticket alerts. Best-effort: a failure here must never take
         # the dashboard down, but it must be logged rather than swallowed.
@@ -117,8 +127,15 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         month_labels = trends['trend_labels']
         month_values = trends['risks_created_trend']
 
-        # Framework coverage
-        framework_rows = [(fw, get_framework_coverage(fw)) for fw in Framework.objects.all()]
+        # Framework coverage (scoped to active client organization if set)
+        if active_org is not None and active_org.assigned_frameworks.exists():
+            fw_qs = active_org.assigned_frameworks.all().order_by('name')
+        else:
+            fw_qs = Framework.objects.all().order_by('name')
+        framework_rows = [
+            (fw, get_framework_coverage(fw, organization=active_org))
+            for fw in fw_qs
+        ]
 
         # Severity summary (active risks) — bands come from risks.services.
         severity_summary = {'critical': 0, 'high': 0, 'medium': 0, 'low': 0}
@@ -234,12 +251,12 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         ctx.update(trends)
 
         # ---------- Role-driven workspace hub (My Tasks / HOD Approvals Queue) ----------
-        approved_policies = Policy.objects.filter(status='approved')
-        if not user.is_superuser:
-            audience_q = Q(applies_to_departments__isnull=True)
+        approved_policies = scope_queryset(Policy.objects.filter(status='approved'), user)
+        if not user.is_superuser and active_org is None:
+            audience_q = Q(applies_to_departments__isnull=True, organization__isnull=True)
             if user.department_id:
                 audience_q |= Q(applies_to_departments=user.department) | Q(owner_dept=user.department)
-            approved_policies = approved_policies.filter(audience_q).distinct()
+            approved_policies = Policy.objects.filter(status='approved').filter(audience_q).distinct()
         attested_sub = PolicyAttestation.objects.filter(
             policy=OuterRef('pk'), user=user, version=OuterRef('version'),
         )
@@ -248,6 +265,33 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         ).filter(already_attested=False).order_by('code')
         ctx['my_pending_attestations_count'] = pending_att_qs.count()
         ctx['my_pending_attestations'] = list(pending_att_qs[:5])
+
+        # ---------- Compliance Officer Client Portal Summary ----------
+        if getattr(user, 'is_compliance_officer', False) and active_org is not None:
+            from audits.models import AuditFinding as _AF, EvidenceItem as _EI
+            from tickets.models import Ticket as _TKT
+
+            ev_base = scope_queryset(_EI.objects.all(), user)
+            af_base = scope_queryset(_AF.objects.all(), user).exclude(status__in=('closed', 'accepted'))
+            act_base = scope_queryset(ActionItem.objects.all(), user).exclude(status__in=('completed', 'cancelled'))
+            tkt_base = scope_queryset(_TKT.objects.all(), user).filter(
+                status__in=('open', 'assigned', 'in_progress', 'ready_for_review', 'blocked')
+            )
+            ctx['client_evidence_action_needed'] = list(
+                ev_base.filter(review_status__in=('draft', 'needs_revision')).order_by('-created_at')[:6]
+            )
+            ctx['client_evidence_action_count'] = ev_base.filter(
+                review_status__in=('draft', 'needs_revision')
+            ).count()
+            ctx['client_open_audit_findings'] = list(af_base.order_by('due_date', '-severity')[:6])
+            ctx['client_open_audit_findings_count'] = af_base.count()
+            ctx['client_open_actions'] = list(act_base.order_by('due_date', '-priority')[:6])
+            ctx['client_open_actions_count'] = act_base.count()
+            ctx['client_open_tickets'] = list(tkt_base.order_by('due_date', '-priority')[:6])
+            ctx['client_avg_compliance'] = (
+                round(sum(c['percent'] for _, c in framework_rows) / len(framework_rows))
+                if framework_rows else 0
+            )
 
         try:
             from tickets.models import Ticket
@@ -426,9 +470,18 @@ class UserListView(HODOrSuperuserMixin, ListView):
         return self.paginate_by
 
     def get_queryset(self):
-        qs = scope_queryset(
-            real_users(), self.request.user, field='department'
-        ).select_related('department').prefetch_related('groups')
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None:
+            member_ids = list(
+                active_org.memberships.values_list('user_id', flat=True)
+            )
+            if active_org.created_by_auditor_id:
+                member_ids.append(active_org.created_by_auditor_id)
+            qs = real_users().filter(pk__in=member_ids).select_related('department').prefetch_related('groups')
+        else:
+            qs = scope_queryset(
+                real_users(), self.request.user, field='department'
+            ).select_related('department').prefetch_related('groups')
         q = search_query(self.request.GET.get('q', ''))
         if q:
             qs = qs.filter(
@@ -451,9 +504,18 @@ class UserListView(HODOrSuperuserMixin, ListView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        base = scope_queryset(real_users(), self.request.user, field='department')
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None:
+            member_ids = list(active_org.memberships.values_list('user_id', flat=True))
+            if active_org.created_by_auditor_id:
+                member_ids.append(active_org.created_by_auditor_id)
+            base = real_users().filter(pk__in=member_ids)
+        else:
+            base = scope_queryset(real_users(), self.request.user, field='department')
         user = self.request.user
-        if user.is_superuser or user_has_org_read(user):
+        if active_org is not None:
+            ctx['departments'] = Department.objects.filter(organization=active_org)
+        elif user.is_superuser or user_has_org_read(user):
             ctx['departments'] = Department.objects.all()
         elif getattr(user, 'department_id', None):
             ctx['departments'] = Department.objects.filter(pk=user.department_id)
@@ -499,6 +561,9 @@ class DepartmentListView(HODOrSuperuserMixin, ListView):
     def get_queryset(self):
         qs = super().get_queryset()
         user = self.request.user
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None:
+            return qs.filter(organization=active_org)
         if user.is_superuser or user_has_org_read(user):
             return qs
         if getattr(user, 'department_id', None):

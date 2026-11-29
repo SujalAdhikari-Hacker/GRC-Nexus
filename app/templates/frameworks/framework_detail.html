@@ -17,12 +17,13 @@
         <small class="text-muted">{{ framework.description|default:""|truncatechars:200 }}</small>
     </div>
     <div class="d-flex gap-2">
-        {% if user.is_superuser %}
+        {% if is_superadmin or is_lead_auditor %}
             <a href="{% url 'frameworks:control_create' %}?framework={{ framework.pk }}" class="btn btn-sm btn-dark">
                 <i class="bi bi-plus-lg"></i> Add requirement
             </a>
+            <a href="{% url 'frameworks:update' framework.pk %}" class="btn btn-sm btn-outline-dark">Edit framework</a>
+            <a href="{% url 'frameworks:delete' framework.pk %}" class="btn btn-sm btn-outline-danger">Delete</a>
         {% endif %}
-        {% if user.is_superuser %}<a href="{% url 'frameworks:update' framework.pk %}" class="btn btn-sm btn-outline-dark">Edit framework</a>{% endif %}
     </div>
 </div>
 

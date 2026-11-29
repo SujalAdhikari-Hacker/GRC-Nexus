@@ -13,6 +13,7 @@ from django.views.generic import ListView
 import simple_history.models as _shm
 
 from core.mixins import SuperuserOnlyMixin, csv_safe
+from core.models import Organization
 
 from .audit_log import (
     AuditLog,
@@ -20,7 +21,7 @@ from .audit_log import (
     format_audit_log_line,
     get_audit_log_paths,
 )
-from .input_validation import choice, search_query
+from .input_validation import choice, positive_int, search_query
 
 _EXCLUDED = {
     'core_notification',
@@ -82,11 +83,15 @@ def _filtered_audit_queryset(request):
         request.GET.get('source'), source_values, 'source', allow_blank=True,
     )
     selected_actor = search_query(request.GET.get('actor', ''))[:150]
+    raw_org = (request.GET.get('org') or '').strip()
+    selected_org = ''
+    if raw_org:
+        selected_org = str(positive_int(raw_org, 'org'))
     q = search_query(request.GET.get('q', ''))
     date_from = _parse_iso_date(request.GET.get('from', ''))
     date_to = _parse_iso_date(request.GET.get('to', ''))
 
-    qs = AuditLog.objects.select_related('actor')
+    qs = AuditLog.objects.select_related('actor', 'organization')
     if selected_model:
         if selected_model == 'auth':
             qs = qs.filter(app_label='auth')
@@ -99,6 +104,8 @@ def _filtered_audit_queryset(request):
         qs = qs.filter(source=selected_source)
     if selected_actor:
         qs = qs.filter(actor_username=selected_actor)
+    if selected_org:
+        qs = qs.filter(organization_id=int(selected_org))
     if date_from:
         qs = qs.filter(timestamp__date__gte=date_from)
     if date_to:
@@ -113,6 +120,7 @@ def _filtered_audit_queryset(request):
             | Q(ip_address__icontains=q)
             | Q(request_id__icontains=q)
             | Q(summary__icontains=q)
+            | Q(organization_name__icontains=q)
             | Q(record_department__icontains=q)
         )
 
@@ -122,6 +130,8 @@ def _filtered_audit_queryset(request):
         'selected_action': selected_action,
         'selected_source': selected_source,
         'selected_actor': selected_actor,
+        'selected_org': selected_org,
+        'org_choices': list(Organization.objects.order_by('name').values_list('pk', 'name')),
         'search_query': q,
         'date_from': date_from.isoformat() if date_from else '',
         'date_to': date_to.isoformat() if date_to else '',
@@ -222,7 +232,7 @@ class HistoryExportView(SuperuserOnlyMixin, View):
         writer = csv.writer(resp)
         writer.writerow([
             'Timestamp', 'Action', 'Who (Username)', 'Full Name', 'Role',
-            'Actor Department', 'Register', 'Object ID', 'Record',
+            'Organization', 'Actor Department', 'Register', 'Object ID', 'Record',
             'Record Department', 'Field Changes', 'Summary',
             'HTTP Method', 'Path', 'Source', 'IP Address', 'Client', 'Request ID',
         ])
@@ -237,6 +247,7 @@ class HistoryExportView(SuperuserOnlyMixin, View):
                 csv_safe(e.actor_username or 'system'),
                 csv_safe(e.actor_full_name),
                 csv_safe(e.actor_role),
+                csv_safe(e.organization_name),
                 csv_safe(e.actor_department),
                 csv_safe(e.model_label),
                 csv_safe(e.object_id),

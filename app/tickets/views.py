@@ -278,11 +278,18 @@ def ticket_assign(request, pk):
 
     # A department head may only assign within their own department (and to
     # themselves); only a superuser can cross department boundaries.
-    if not request.user.is_superuser:
-        dept_id = request.user.department_id
-        if assignee.department_id != dept_id:
-            messages.error(request, 'You can only assign tickets within your department.')
-            return redirect('tickets:detail', pk=pk)
+    if not getattr(request.user, 'is_superadmin', False):
+        active_org = getattr(request, 'organization', None)
+        if active_org is not None:
+            from core.tenancy import user_can_access_organization
+            if not user_can_access_organization(assignee, active_org):
+                messages.error(request, 'You can only assign tickets within this client organization.')
+                return redirect('tickets:detail', pk=pk)
+        else:
+            dept_id = request.user.department_id
+            if assignee.department_id != dept_id:
+                messages.error(request, 'You can only assign tickets within your department.')
+                return redirect('tickets:detail', pk=pk)
 
     ticket.assigned_to = assignee
     ticket.assigned_by = request.user

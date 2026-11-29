@@ -14,16 +14,29 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div>
-        <h4 class="mb-0">{{ item.title }}</h4>
+        <h4 class="mb-0">
+            {{ item.title }}
+            <span class="badge ms-2 {% if item.review_status == 'approved' %}bg-success{% elif item.review_status == 'prelim_verified' %}bg-info text-dark{% elif item.review_status == 'ready_for_review' %}bg-primary{% elif item.review_status == 'needs_revision' %}bg-danger{% else %}bg-secondary{% endif %}" style="font-size:.72rem;">
+                {{ item.get_review_status_display }}
+            </span>
+        </h4>
         <small class="text-muted">{{ item.get_evidence_type_display }} · added {{ item.created_at|date:"Y-m-d" }}</small>
     </div>
     <div class="d-flex gap-2">
+        {% if item|can_change:user and item.review_status in 'draft,needs_revision' %}
+        <form method="post" action="{% url 'audits:evidence_mark_ready' item.pk %}" class="m-0">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-success"><i class="bi bi-send-check"></i> Mark Ready for Review</button>
+        </form>
+        {% endif %}
         {% if item|can_change:user %}
         <a href="{% url 'audits:evidence_update' item.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
-        {% if score %}
-            <a href="{% url 'audits:evidence_score_update' score.pk %}" class="btn btn-sm btn-primary">Edit score</a>
-        {% else %}
-            <a href="{% url 'audits:evidence_score_create' item.pk %}" class="btn btn-sm btn-primary">Score this evidence</a>
+        {% if not is_compliance_officer %}
+            {% if score %}
+                <a href="{% url 'audits:evidence_score_update' score.pk %}" class="btn btn-sm btn-primary">Edit score</a>
+            {% else %}
+                <a href="{% url 'audits:evidence_score_create' item.pk %}" class="btn btn-sm btn-primary">Score this evidence</a>
+            {% endif %}
         {% endif %}
         {% endif %}
     </div>
@@ -68,8 +81,65 @@
     <div class="col-md-7">
         <div class="card">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <strong>Verification &amp; Sign-Off Workflow</strong>
+                <span class="badge {% if item.review_status == 'approved' %}bg-success{% elif item.review_status == 'prelim_verified' %}bg-info text-dark{% elif item.review_status == 'ready_for_review' %}bg-primary{% elif item.review_status == 'needs_revision' %}bg-danger{% else %}bg-secondary{% endif %}">
+                    {{ item.get_review_status_display }}
+                </span>
+            </div>
+            <div class="card-body small">
+                {% if item.prelim_reviewed_by %}
+                    <div class="mb-2">
+                        <span class="text-muted">Preliminary Review:</span>
+                        <strong>{{ item.prelim_reviewed_by.username }}</strong>
+                        {% if item.prelim_reviewed_at %} · {{ item.prelim_reviewed_at|date:"M d, Y H:i" }}{% endif %}
+                        {% if item.prelim_review_notes %}<div class="text-muted ps-2 border-start mt-1">{{ item.prelim_review_notes }}</div>{% endif %}
+                    </div>
+                {% endif %}
+                {% if item.approved_by %}
+                    <div class="mb-2 text-success">
+                        <i class="bi bi-patch-check-fill"></i>
+                        Approved by <strong>{{ item.approved_by.username }}</strong>
+                        {% if item.approved_at %} · {{ item.approved_at|date:"M d, Y H:i" }}{% endif %}
+                        {% if item.approval_notes %}<div class="text-muted ps-2 border-start mt-1">{{ item.approval_notes }}</div>{% endif %}
+                    </div>
+                {% endif %}
+
+                {% if can_final_approve %}
+                    <form method="post" action="{% url 'audits:evidence_approve' item.pk %}" class="mt-2">
+                        {% csrf_token %}
+                        <textarea name="approval_notes" rows="2" class="form-control form-control-sm mb-2" placeholder="Lead Auditor approval or revision notes..."></textarea>
+                        <div class="d-flex gap-2">
+                            <button type="submit" name="decision" value="approved" class="btn btn-sm btn-success flex-grow-1">
+                                <i class="bi bi-patch-check"></i> Final Approve Evidence
+                            </button>
+                            <button type="submit" name="decision" value="needs_revision" class="btn btn-sm btn-outline-danger">
+                                Needs Revision
+                            </button>
+                        </div>
+                    </form>
+                {% elif is_audit_assistant %}
+                    <form method="post" action="{% url 'audits:evidence_prelim_review' item.pk %}" class="mt-2">
+                        {% csrf_token %}
+                        <textarea name="review_notes" rows="2" class="form-control form-control-sm mb-2" placeholder="Assistant preliminary review notes..."></textarea>
+                        <div class="d-flex gap-2">
+                            <button type="submit" name="decision" value="prelim_verified" class="btn btn-sm btn-primary flex-grow-1">
+                                <i class="bi bi-send-check"></i> Submit for Lead Approval
+                            </button>
+                            <button type="submit" name="decision" value="needs_revision" class="btn btn-sm btn-outline-danger">
+                                Flag Non-Conformity
+                            </button>
+                        </div>
+                    </form>
+                {% else %}
+                    <span class="text-muted">Upload your file and click <strong>Mark Ready for Review</strong> when ready for auditor verification.</span>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="card mt-3">
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <strong>Evidence scoring</strong>
-                {% if not score and item|can_change:user %}
+                {% if not score and item|can_change:user and not is_compliance_officer %}
                     <a href="{% url 'audits:evidence_score_create' item.pk %}" class="btn btn-sm btn-primary">Score</a>
                 {% endif %}
             </div>
@@ -197,4 +267,35 @@
     {% endif %}
 </div>
 {% endif %}
+
+<div class="card mt-3">
+    <div class="card-header bg-white">
+        <strong><i class="bi bi-chat-left-text"></i> Auditor &amp; Compliance Review Notes ({{ review_comments|length }})</strong>
+    </div>
+    <ul class="list-group list-group-flush">
+        {% for c in review_comments %}
+            <li class="list-group-item small">
+                <div class="d-flex justify-content-between">
+                    <span>
+                        <strong>{{ c.author.username|default:"System" }}</strong>
+                        {% if c.author %}<span class="badge bg-light text-dark border ms-1">{{ c.author.role_label }}</span>{% endif %}
+                    </span>
+                    <span class="text-muted">{{ c.created_at|date:"M d, Y H:i" }}</span>
+                </div>
+                <div class="mt-1">{{ c.body|linebreaksbr }}</div>
+            </li>
+        {% empty %}
+            <li class="list-group-item text-muted text-center small py-3">No review notes or replies yet.</li>
+        {% endfor %}
+    </ul>
+    {% if item|can_access:user %}
+    <div class="card-footer bg-white">
+        <form method="post" action="{% url 'audits:evidence_comment' item.pk %}" class="d-flex gap-2">
+            {% csrf_token %}
+            <input type="text" name="body" class="form-control form-control-sm" placeholder="Post a review note or reply to the auditor..." required>
+            <button type="submit" class="btn btn-sm btn-dark text-nowrap">Post Comment</button>
+        </form>
+    </div>
+    {% endif %}
+</div>
 {% endblock %}

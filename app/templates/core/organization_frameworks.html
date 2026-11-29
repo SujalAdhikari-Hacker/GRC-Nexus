@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Frameworks Scope · {{ org.name }}{% endblock %}
+{% block breadcrumb %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb mb-0">
+    <li class="breadcrumb-item"><a href="{% url 'core:portfolio' %}">Portfolio</a></li>
+    <li class="breadcrumb-item active">{{ org.name }} · Frameworks</li>
+  </ol>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h4 class="mb-0"><i class="bi bi-diagram-3"></i> Assigned Compliance Frameworks — {{ org.name }}</h4>
+        <small class="text-muted">Select which GRC frameworks apply to {{ org.name }}. Coverage percentages are computed strictly from {{ org.name }}'s controls.</small>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{% url 'core:org_members' org.pk %}" class="btn btn-sm btn-outline-dark"><i class="bi bi-people"></i> Team &amp; Invites</a>
+        <a href="{% url 'core:portfolio' %}" class="btn btn-sm btn-outline-secondary">Back to Portfolio</a>
+    </div>
+</div>
+
+<form method="post">
+    {% csrf_token %}
+    <div class="card">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center">
+            <strong>Available GRC Frameworks ({{ assigned_count }} currently in scope)</strong>
+            <button type="submit" class="btn btn-sm btn-primary">Save Framework Assignment</button>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width:40px;">In Scope</th>
+                        <th>Framework</th>
+                        <th>Requirements</th>
+                        <th>{{ org.name }} Coverage</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for row in framework_rows %}
+                    <tr>
+                        <td class="text-center">
+                            <input class="form-check-input" type="checkbox" name="frameworks" value="{{ row.framework.pk }}" id="fw_{{ row.framework.pk }}" {% if row.assigned %}checked{% endif %}>
+                        </td>
+                        <td>
+                            <label class="fw-semibold mb-0" for="fw_{{ row.framework.pk }}" style="cursor:pointer;">{{ row.framework.name }}</label>
+                            {% if row.framework.version %}<span class="badge bg-light text-dark border ms-1">{{ row.framework.version }}</span>{% endif %}
+                        </td>
+                        <td class="small">{{ row.coverage.total }} controls</td>
+                        <td style="min-width: 180px;">
+                            <div class="d-flex align-items-center gap-2">
+                                <div class="progress flex-grow-1" style="height:7px;">
+                                    <div class="progress-bar bg-primary" style="width: {{ row.coverage.percent }}%;"></div>
+                                </div>
+                                <strong class="small">{{ row.coverage.percent }}%</strong>
+                            </div>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</form>
+{% endblock %}

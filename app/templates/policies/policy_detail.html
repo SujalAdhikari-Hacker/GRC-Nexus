@@ -44,7 +44,7 @@
                     <input type="hidden" name="action" value="submit_review">
                     <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-send-check"></i> Submit for Review</button>
                 </form>
-                {% if user.is_hod or user.is_superuser %}
+                {% if can_final_approve or user.is_hod and not is_compliance_officer and not is_audit_assistant %}
                 <form method="post" action="{% url 'policies:transition' policy.pk %}" class="d-inline">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="retire">
@@ -52,7 +52,7 @@
                 </form>
                 {% endif %}
             {% elif policy.status == 'review' %}
-                {% if user.is_hod or user.is_superuser %}
+                {% if can_final_approve or user.is_hod and not is_compliance_officer and not is_audit_assistant %}
                     <form method="post" action="{% url 'policies:transition' policy.pk %}" class="d-inline">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="approve">

@@ -18,6 +18,18 @@ from .views import (
 )
 from .history_views import HistoryExportView, HistoryListView
 from .service_run_views import ServiceRunListView
+from .tenancy_views import (
+    OrganizationCreateView,
+    OrganizationFrameworksView,
+    OrganizationMembersView,
+    OrganizationUpdateView,
+    PlatformAdminDashboardView,
+    PortfolioDashboardView,
+    platform_auditor_action,
+    platform_create_lead_auditor,
+    platform_org_status,
+    switch_organization,
+)
 from .exchange_views import DataExchangeView, DataExportView
 from .mfa_views import (
     mfa_disable, mfa_regenerate_backup_codes, mfa_setup, mfa_verify,
@@ -27,6 +39,18 @@ app_name = 'core'
 
 urlpatterns = [
     path('', DashboardView.as_view(), name='dashboard'),
+    path('portfolio/', PortfolioDashboardView.as_view(), name='portfolio'),
+    path('organizations/switch/', switch_organization, name='org_switch'),
+    path('organizations/new/', OrganizationCreateView.as_view(), name='org_create'),
+    path('organizations/<int:pk>/edit/', OrganizationUpdateView.as_view(), name='org_update'),
+    path('organizations/<int:pk>/members/', OrganizationMembersView.as_view(), name='org_members'),
+    path('organizations/<int:pk>/frameworks/', OrganizationFrameworksView.as_view(), name='org_frameworks'),
+
+    path('platform/', PlatformAdminDashboardView.as_view(), name='platform_dashboard'),
+    path('platform/auditors/new/', platform_create_lead_auditor, name='platform_create_auditor'),
+    path('platform/auditors/<int:pk>/action/', platform_auditor_action, name='platform_auditor_action'),
+    path('platform/organizations/<int:pk>/status/', platform_org_status, name='platform_org_status'),
+
     path('search/', global_search, name='search'),
 
     # Authorised media downloads (evidence, policy documents). Replaces raw
