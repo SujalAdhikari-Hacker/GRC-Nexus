@@ -16,8 +16,10 @@ from core.mixins import (
     DepartmentPinnedMixin,
     DepartmentScopedMixin,
     HODOrSuperuserMixin,
+    exclude_anonymous_user_from_form,
     scope_queryset,
     user_can_change,
+    writable_queryset,
 )
 
 from .forms import VendorAssessmentForm, VendorForm
@@ -261,11 +263,11 @@ class VendorAssessmentCreateView(LoginRequiredMixin, CreateView):
         user = self.request.user
         # Never let a department user pick another department's vendor.
         if not user.is_superuser:
-            form.fields['vendor'].queryset = scope_queryset(Vendor.objects.all(), user)
+            form.fields['vendor'].queryset = writable_queryset(Vendor.objects.all(), user)
         if self.vendor:
             form.fields['vendor'].initial = self.vendor
             form.fields['vendor'].disabled = True
-        return form
+        return exclude_anonymous_user_from_form(form, user=user)
 
     def form_valid(self, form):
         if self.vendor:

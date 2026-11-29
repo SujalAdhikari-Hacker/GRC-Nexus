@@ -22,18 +22,22 @@
     <div class="d-flex gap-2">
         {% if exception|can_change:user %}
         <a href="{% url 'risks:exception_update' exception.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
-        {% endif %}
         {% if exception.status == 'pending' %}
+            {% if user.is_superuser or exception.approver_id == user.pk or not exception.approver_id and user.is_hod %}
             <form class="m-0" method="post" action="{% url 'risks:exception_approve' exception.pk %}">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-sm btn-success">Approve</button>
             </form>
+            {% endif %}
         {% endif %}
         {% if exception.status != 'revoked' %}
+            {% if user.is_hod or user.is_superuser %}
             <form class="m-0" method="post" action="{% url 'risks:exception_revoke' exception.pk %}">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-sm btn-outline-danger">Revoke</button>
             </form>
+            {% endif %}
+        {% endif %}
         {% endif %}
         {% if user.is_superuser %}
         <a href="{% url 'admin:risks_riskexception_change' exception.pk %}" class="btn btn-sm btn-outline-dark">Admin</a>

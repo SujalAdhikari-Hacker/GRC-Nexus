@@ -1,4 +1,5 @@
 ﻿{% extends "base.html" %}
+{% load permissions_tags %}
 {% block title %}Evidence Scoring{% endblock %}
 {% block breadcrumb %}
 <nav aria-label="breadcrumb">
@@ -94,7 +95,9 @@
                     </td>
                     <td><small class="text-muted">{{ s.assessor_notes|truncatechars:80|default:"—" }}</small></td>
                     <td class="text-end">
+                        {% if s|can_change:user %}
                         <a href="{% url 'audits:evidence_score_update' s.pk %}" class="btn btn-sm btn-outline-dark" title="Edit score">Edit</a>
+                        {% endif %}
                     </td>
                 </tr>
             {% empty %}

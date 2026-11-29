@@ -3518,3 +3518,193 @@ class Phase2WorkflowAndButtonGuardTests(TestCase):
         self.finding.refresh_from_db()
         self.assertEqual(self.finding.status, 'remediated')
         self.assertIsNotNone(self.finding.remediated_date)
+
+
+class Phase2BHardeningTests(TestCase):
+    """Regressions for child-model permissions, vendor scoping, and remaining RBAC guards."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from audits.models import Audit, AuditFinding, ControlTest, EvidenceItem, EvidenceScore
+        from controls.models import Control
+        from frameworks.models import ComplianceAssessment, ComplianceAssessmentItem, Framework, FrameworkControl
+        from risks.models import Risk, RiskAppetite, RiskCategory, RiskException, RiskTreatment
+        from vendors.models import Vendor
+        from vulnerabilities.models import Vulnerability
+
+        cls.dept_a = Department.objects.create(name='P2B Dept A')
+        cls.dept_audit = Department.objects.create(
+            name='P2B Audit Dept', has_org_read_oversight=True,
+        )
+        cls.hod_a = User.objects.create_user(
+            'p2b_hod_a', 'p2bha@example.com', 'pw',
+            department=cls.dept_a, is_hod=True,
+        )
+        cls.staff_a = User.objects.create_user(
+            'p2b_staff_a', 'p2bsa@example.com', 'pw',
+            department=cls.dept_a, is_hod=False,
+        )
+        cls.audit_hod = User.objects.create_user(
+            'p2b_audit', 'p2baud@example.com', 'pw',
+            department=cls.dept_audit, is_hod=True,
+        )
+
+        cls.vendor_a = Vendor.objects.create(name='P2B Vendor A', owner_dept=cls.dept_a)
+        cls.control_a = Control.objects.create(
+            code='CTL-P2B', name='P2B Control', owner_dept=cls.dept_a,
+        )
+        rcat, _ = RiskCategory.objects.get_or_create(name='Operational')
+        cls.appetite_a = RiskAppetite.objects.create(
+            department=cls.dept_a, category=rcat, max_inherent_score=15, max_residual_score=8,
+        )
+        cls.risk_a = Risk.objects.create(
+            title='P2B Risk', category=rcat, owner_dept=cls.dept_a,
+        )
+        cls.treatment_a = RiskTreatment.objects.create(
+            risk=cls.risk_a, strategy='mitigate', action_plan='Deploy patch',
+        )
+        cls.exception_a = RiskException.objects.create(
+            risk=cls.risk_a,
+            title='P2B Exception',
+            justification='Temporary waiver',
+            approver=cls.hod_a,
+            expiry_date=_dt.date(2027, 1, 15),
+            status='pending',
+        )
+        cls.audit_a = Audit.objects.create(
+            name='P2B Audit', owner_dept=cls.dept_a,
+        )
+        cls.evidence_a = EvidenceItem.objects.create(
+            title='P2B Evidence Unscored', owner_dept=cls.dept_a, audit=cls.audit_a,
+        )
+        cls.evidence_scored = EvidenceItem.objects.create(
+            title='P2B Evidence Scored', owner_dept=cls.dept_a, audit=cls.audit_a,
+        )
+        cls.score_a = EvidenceScore.objects.create(
+            evidence=cls.evidence_scored, assessor=cls.hod_a,
+            relevance=18, completeness=18, timeliness=18, reliability=18, sufficiency=18,
+        )
+        cls.test_a = ControlTest.objects.create(
+            control=cls.control_a, audit=cls.audit_a, owner_dept=cls.dept_a,
+            test_date=_dt.date(2026, 11, 20), result='pass',
+        )
+        cls.finding_a = AuditFinding.objects.create(
+            audit=cls.audit_a, title='P2B Finding', owner_dept=cls.dept_a,
+            status='resolved', verification_status='pending',
+        )
+        cls.fw, _ = Framework.objects.get_or_create(name='ISO 27001 P2B', defaults={'version': '2022'})
+        cls.fw_ctrl = FrameworkControl.objects.create(
+            framework=cls.fw, code='A.5.1', title='Policies',
+        )
+        cls.assessment_a = ComplianceAssessment.objects.create(
+            name='P2B ISO Assessment', framework=cls.fw, owner_dept=cls.dept_a,
+            assessment_date=_dt.date(2026, 11, 20),
+        )
+        cls.assessment_item_a = ComplianceAssessmentItem.objects.create(
+            assessment=cls.assessment_a, framework_control=cls.fw_ctrl,
+        )
+        cls.vuln = Vulnerability.objects.create(
+            cve_id='CVE-2026-99999', title='P2B CVE',
+            cvss_score=8.0, cvss_severity='high', source='nvd',
+        )
+
+    def test_can_change_resolves_nested_child_models(self):
+        from core.templatetags.permissions_tags import can_change
+
+        self.assertTrue(can_change(self.score_a, self.hod_a))
+        self.assertFalse(can_change(self.score_a, self.audit_hod))
+        self.assertTrue(can_change(self.assessment_item_a, self.hod_a))
+        self.assertFalse(can_change(self.assessment_item_a, self.audit_hod))
+
+    def test_vendor_assessment_create_excludes_non_writable_vendors(self):
+        self.client.force_login(self.audit_hod)
+        resp = self.client.get(reverse('vendors:assessment_create'))
+        self.assertEqual(resp.status_code, 200)
+        vendor_pks = list(resp.context['form'].fields['vendor'].queryset.values_list('pk', flat=True))
+        self.assertNotIn(self.vendor_a.pk, vendor_pks)
+
+    def test_detail_templates_hide_dead_end_buttons_and_clean_html(self):
+        # Standard staff does not see Enrich on CVE detail; stray '</div>>' removed.
+        self.client.force_login(self.staff_a)
+        vuln_resp = self.client.get(reverse('vulnerabilities:vulnerability_detail', args=[self.vuln.pk]))
+        self.assertEqual(vuln_resp.status_code, 200)
+        self.assertNotContains(vuln_resp, '</div>>')
+        self.assertNotContains(vuln_resp, 'vulnerabilities/cves/' + str(self.vuln.pk) + '/enrich/')
+
+        self.client.force_login(self.hod_a)
+        self.assertContains(
+            self.client.get(reverse('vulnerabilities:vulnerability_detail', args=[self.vuln.pk])),
+            'Enrich',
+        )
+
+        # Org-read Audit HOD viewing Dept A records sees no write buttons.
+        self.client.force_login(self.audit_hod)
+        assess_resp = self.client.get(reverse('frameworks:assessment_detail', args=[self.assessment_a.pk]))
+        self.assertEqual(assess_resp.status_code, 200)
+        self.assertNotContains(assess_resp, 'assessment_item_status')
+        self.assertNotContains(assess_resp, f'/frameworks/assessment-items/{self.assessment_item_a.pk}/edit/')
+
+        exc_resp = self.client.get(reverse('risks:exception_detail', args=[self.exception_a.pk]))
+        self.assertEqual(exc_resp.status_code, 200)
+        self.assertNotContains(exc_resp, f'/risks/exceptions/{self.exception_a.pk}/approve/')
+        self.assertNotContains(exc_resp, f'/risks/exceptions/{self.exception_a.pk}/revoke/')
+
+        ev_resp = self.client.get(reverse('audits:evidence_detail', args=[self.evidence_a.pk]))
+        self.assertEqual(ev_resp.status_code, 200)
+        self.assertNotContains(ev_resp, 'Score now')
+
+        audit_resp = self.client.get(reverse('audits:detail', args=[self.audit_a.pk]))
+        self.assertEqual(audit_resp.status_code, 200)
+        self.assertNotContains(audit_resp, '+ Add finding')
+        self.assertNotContains(audit_resp, '+ Add evidence')
+        self.assertNotContains(audit_resp, '+ Add test')
+
+        finding_resp = self.client.get(reverse('audits:finding_detail', args=[self.finding_a.pk]))
+        self.assertEqual(finding_resp.status_code, 200)
+        self.assertNotContains(finding_resp, 'Verify &amp; close')
+        self.assertNotContains(finding_resp, '+ Add action')
+
+        # Owning Dept A HOD still sees those buttons.
+        self.client.force_login(self.hod_a)
+        self.assertContains(
+            self.client.get(reverse('frameworks:assessment_detail', args=[self.assessment_a.pk])),
+            'Edit',
+        )
+        self.assertContains(
+            self.client.get(reverse('risks:exception_detail', args=[self.exception_a.pk])),
+            'Approve',
+        )
+        self.assertContains(
+            self.client.get(reverse('audits:evidence_detail', args=[self.evidence_a.pk])),
+            'Score now',
+        )
+        self.assertContains(
+            self.client.get(reverse('audits:detail', args=[self.audit_a.pk])),
+            '+ Add finding',
+        )
+        self.assertContains(
+            self.client.get(reverse('audits:finding_detail', args=[self.finding_a.pk])),
+            'Verify &amp; close',
+        )
+
+    def test_list_templates_hide_non_writable_edit_and_create_controls(self):
+        self.client.force_login(self.staff_a)
+        staff_app = self.client.get(reverse('risks:appetite_list'))
+        self.assertEqual(staff_app.status_code, 403)
+
+        self.client.force_login(self.audit_hod)
+        app_resp = self.client.get(reverse('risks:appetite_list'))
+        self.assertEqual(app_resp.status_code, 200)
+        self.assertNotContains(app_resp, f'/risks/appetites/{self.appetite_a.pk}/edit/')
+
+        treat_resp = self.client.get(reverse('risks:treatment_list'))
+        self.assertEqual(treat_resp.status_code, 200)
+        self.assertNotContains(treat_resp, f'/risks/treatments/{self.treatment_a.pk}/edit/')
+
+        score_resp = self.client.get(reverse('audits:score_list'))
+        self.assertEqual(score_resp.status_code, 200)
+        self.assertNotContains(score_resp, f'/audits/scores/{self.score_a.pk}/edit/')
+
+        test_resp = self.client.get(reverse('audits:test_list'))
+        self.assertEqual(test_resp.status_code, 200)
+        self.assertNotContains(test_resp, f'/audits/tests/{self.test_a.pk}/edit/')

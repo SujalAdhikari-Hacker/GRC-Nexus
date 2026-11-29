@@ -82,7 +82,9 @@
         <div class="card">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <strong>Findings ({{ findings|length }})</strong>
+                {% if audit|can_change:user %}
                 <a href="{% url 'audits:finding_create' %}?audit={{ audit.pk }}" class="btn btn-sm btn-primary">+ Add finding</a>
+                {% endif %}
             </div>
             <div class="table-responsive">
                 <table class="table mb-0 align-middle">
@@ -115,7 +117,9 @@
         <div class="card mt-3">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <strong>Evidence items ({{ evidence_items|length }})</strong>
+                {% if audit|can_change:user %}
                 <a href="{% url 'audits:evidence_create' %}?audit={{ audit.pk }}" class="btn btn-sm btn-primary">+ Add evidence</a>
+                {% endif %}
             </div>
             <ul class="list-group list-group-flush">
                 {% for e in evidence_items %}
@@ -135,7 +139,9 @@
         <div class="card mt-3">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <strong>Control tests ({{ tests|length }})</strong>
+                {% if audit|can_change:user %}
                 <a href="{% url 'audits:test_create' %}?audit={{ audit.pk }}" class="btn btn-sm btn-primary">+ Add test</a>
+                {% endif %}
             </div>
             <ul class="list-group list-group-flush">
                 {% for t in tests %}

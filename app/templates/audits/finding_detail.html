@@ -79,7 +79,8 @@
                 <li class="list-group-item"><div class="text-muted small">Notes</div>{{ finding.verification_notes|linebreaksbr }}</li>
                 {% endif %}
             </ul>
-            {% if finding.awaiting_verification and user.is_hod or finding.awaiting_verification and user.is_superuser %}
+            {% if finding.awaiting_verification and finding|can_change:user %}
+                {% if user.is_hod or user.is_superuser %}
             <div class="card-body border-top">
                 <form method="post" action="{% url 'audits:finding_verify' finding.pk %}">
                     {% csrf_token %}
@@ -91,6 +92,7 @@
                     </div>
                 </form>
             </div>
+                {% endif %}
             {% endif %}
         </div>
     </div>
@@ -111,7 +113,9 @@
         <div class="card">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <strong>Remediation actions ({{ finding.action_items.count }})</strong>
+                {% if finding|can_change:user %}
                 <a href="{% url 'audits:action_create' %}?finding={{ finding.pk }}" class="btn btn-sm btn-primary">+ Add action</a>
+                {% endif %}
             </div>
             <div class="table-responsive">
                 <table class="table mb-0 align-middle">
@@ -151,7 +155,7 @@
                         </tr>
                     {% empty %}
                         <tr><td colspan="8" class="text-center text-muted py-3">
-                            No remediation actions yet. <a href="{% url 'audits:action_create' %}?finding={{ finding.pk }}">Create the first one</a>.
+                            No remediation actions yet.{% if finding|can_change:user %} <a href="{% url 'audits:action_create' %}?finding={{ finding.pk }}">Create the first one</a>.{% endif %}
                         </td></tr>
                     {% endfor %}
                     </tbody>

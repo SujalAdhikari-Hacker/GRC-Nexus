@@ -1,4 +1,5 @@
 ﻿{% extends "base.html" %}
+{% load permissions_tags %}
 {% block title %}Control Testing{% endblock %}
 {% block breadcrumb %}
 <nav aria-label="breadcrumb">
@@ -62,7 +63,7 @@
                     <td><small>{{ t.tester|default:"—" }}</small></td>
                     <td><small class="text-muted">{{ t.procedure_notes|truncatechars:80|default:"—" }}</small></td>
                     <td><small>{% if t.audit %}<a href="{% url 'audits:detail' t.audit.pk %}">{{ t.audit.name|truncatechars:30 }}</a>{% else %}—{% endif %}</small></td>
-                    <td class="text-end"><a href="{% url 'audits:test_update' t.pk %}" class="btn btn-sm btn-outline-dark">Edit</a></td>
+                    <td class="text-end">{% if t|can_change:user %}<a href="{% url 'audits:test_update' t.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>{% endif %}</td>
                 </tr>
             {% empty %}
                 <tr><td colspan="7" class="text-center text-muted py-4">No tests yet. <a href="{% url 'audits:test_create' %}">Record the first one</a>.</td></tr>

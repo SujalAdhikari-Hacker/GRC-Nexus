@@ -128,7 +128,9 @@
                     <div class="text-center text-muted py-5">
                         <i class="bi bi-clipboard-x" style="font-size:2.5rem; opacity:.4;"></i>
                         <p class="mt-2 mb-0">Not yet scored.</p>
+                        {% if item|can_change:user %}
                         <a href="{% url 'audits:evidence_score_create' item.pk %}" class="btn btn-sm btn-primary mt-2">Score now</a>
+                        {% endif %}
                     </div>
                 {% endif %}
             </div>

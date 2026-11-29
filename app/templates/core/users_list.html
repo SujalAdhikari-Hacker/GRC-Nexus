@@ -54,7 +54,7 @@
                     <th scope="col" class="text-center">Role</th>
                     <th scope="col">Groups</th>
                     <th scope="col" class="text-center">Active</th>
-                    <th scope="col"></th>
+                    {% if user.is_superuser %}<th scope="col"></th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -76,18 +76,18 @@
                         {% if u.is_active %}<i class="bi bi-check-circle-fill text-token-success"></i>
                         {% else %}<i class="bi bi-x-circle-fill text-danger"></i>{% endif %}
                     </td>
+                    {% if user.is_superuser %}
                     <td class="text-end text-nowrap">
-                        {% if user.is_superuser %}
                         <form method="post" action="{% url 'core:user_revoke_sessions' u.pk %}" class="d-inline">
                             {% csrf_token %}
                             <button type="submit" class="btn btn-sm btn-outline-danger me-1" title="Sign out all active devices for {{ u.username }}" aria-label="Sign out all active devices for {{ u.username }}"><i class="bi bi-box-arrow-right"></i> Revoke</button>
                         </form>
                         <a href="{% url 'core:user_update' u.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
-                        {% endif %}
                     </td>
+                    {% endif %}
                 </tr>
             {% empty %}
-                <tr><td colspan="8" class="text-center text-muted py-4">No users match your filters.</td></tr>
+                <tr><td colspan="{% if user.is_superuser %}8{% else %}7{% endif %}" class="text-center text-muted py-4">No users match your filters.</td></tr>
             {% endfor %}
             </tbody>
         </table>

@@ -123,6 +123,7 @@
                         {% if item.notes %}<div class="small text-muted mt-1">{{ item.notes|truncatechars:120 }}</div>{% endif %}
                     </td>
                     <td class="text-center">
+                        {% if assessment|can_change:user %}
                         <form class="m-0" method="post" action="{% url 'frameworks:assessment_item_status' item.pk %}">
                             {% csrf_token %}
                             <select name="status" class="form-select form-select-sm" data-auto-submit style="font-size:12px; padding:3px 8px;">
@@ -131,6 +132,12 @@
                                 {% endfor %}
                             </select>
                         </form>
+                        {% else %}
+                            {% if item.status == 'compliant' %}<span class="badge bg-success">{{ item.get_status_display }}</span>
+                            {% elif item.status == 'partial' %}<span class="badge bg-warning text-dark">{{ item.get_status_display }}</span>
+                            {% elif item.status == 'non_compliant' %}<span class="badge bg-danger">{{ item.get_status_display }}</span>
+                            {% else %}<span class="badge bg-secondary">{{ item.get_status_display }}</span>{% endif %}
+                        {% endif %}
                     </td>
                     <td><small>{{ item.owner_user|default:"—" }}</small></td>
                     <td class="text-center">
@@ -142,7 +149,7 @@
                         {% else %}—{% endif %}
                         </small>
                     </td>
-                    <td class="text-end"><a href="{% url 'frameworks:assessment_item_update' item.pk %}" class="btn btn-sm btn-outline-dark">Edit</a></td>
+                    <td class="text-end">{% if assessment|can_change:user %}<a href="{% url 'frameworks:assessment_item_update' item.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>{% endif %}</td>
                 </tr>
             {% empty %}
                 <tr><td colspan="6" class="text-center text-muted py-4">No items match the filter.</td></tr>

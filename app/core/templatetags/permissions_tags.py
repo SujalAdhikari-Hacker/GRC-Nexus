@@ -85,14 +85,19 @@ def can_delete(obj, user):
 
 
 def _resolve_access(obj, user, check):
+    from django.db.models import Model
+
     if obj is None:
         return False
     for field in ('owner_dept', 'department'):
         if hasattr(obj, f'{field}_id'):
             return check(user, obj, field=field)
-    for attr in ('audit', 'risk', 'control', 'vendor', 'policy', 'asset'):
+    for attr in (
+        'audit', 'risk', 'control', 'vendor', 'policy', 'asset',
+        'evidence', 'assessment', 'finding', 'kri', 'ticket',
+    ):
         parent = getattr(obj, attr, None)
-        if parent is not None and parent is not obj:
+        if isinstance(parent, Model) and parent is not obj:
             return _resolve_access(parent, user, check)
     return check(user, obj)
 
