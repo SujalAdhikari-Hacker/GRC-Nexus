@@ -199,6 +199,7 @@ def capture_model_history(sender, instance, history_instance, history_user=None,
         object_id=str(getattr(instance, 'pk', '') or ''),
         object_repr=obj_repr,
         record_department=_resolve_record_department(instance),
+        organization=getattr(instance, 'organization', None),
         changes=changes,
         summary=summary,
     )

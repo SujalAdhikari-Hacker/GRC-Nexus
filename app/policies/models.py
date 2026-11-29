@@ -27,7 +27,7 @@ class Policy(models.Model):
     ]
 
     title = models.CharField(max_length=300)
-    code = models.CharField(max_length=50, unique=True)
+    code = models.CharField(max_length=50)
     category = models.ForeignKey(
         PolicyCategory, on_delete=models.PROTECT, related_name='policies',
         null=True, blank=True
@@ -38,6 +38,10 @@ class Policy(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='policies'
+    )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='policies', db_index=True,
     )
     approved_by = models.ForeignKey(
         'core.User', on_delete=models.SET_NULL, null=True, blank=True,
@@ -70,6 +74,17 @@ class Policy(models.Model):
     class Meta:
         ordering = ['code']
         verbose_name_plural = 'Policies'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'code'],
+                name='unique_policy_code_per_org',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.code} - {self.title}"

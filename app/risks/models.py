@@ -52,6 +52,10 @@ class RiskAppetite(models.Model):
         null=True, blank=True,
         help_text='Leave empty for org-wide appetite'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='risk_appetites', db_index=True,
+    )
 
     appetite_level = models.CharField(
         max_length=20, choices=APPETITE_LEVEL_CHOICES, default='moderate',
@@ -116,14 +120,13 @@ class RiskAppetite(models.Model):
         return f"{scope} / {cat}"
 
     def clean(self):
-        """Reject a duplicate appetite for the same (department, category) scope.
-
-        The combination is a natural key; without this, ``find_applicable_appetite``
-        could silently pick between two contradictory appetites for one risk.
-        """
+        """Reject a duplicate appetite for the same (organization, department, category) scope."""
         super().clean()
+        org = self.organization
+        if org is None and self.department_id:
+            org = self.department.organization
         qs = RiskAppetite.objects.filter(
-            department=self.department, category=self.category
+            organization=org, department=self.department, category=self.category
         )
         if self.pk:
             qs = qs.exclude(pk=self.pk)
@@ -136,6 +139,11 @@ class RiskAppetite(models.Model):
             raise ValidationError({
                 'max_residual_score': 'Residual tolerance cannot exceed risk capacity.'
             })
+
+    def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
+        super().save(*args, **kwargs)
 
 
 # ==================================================================
@@ -206,6 +214,10 @@ class Risk(models.Model):
     )
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='risks'
+    )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='risks', db_index=True,
     )
     owner_user = models.ForeignKey(
         'core.User', on_delete=models.SET_NULL, null=True, blank=True,
@@ -298,6 +310,8 @@ class Risk(models.Model):
         return self.title
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         # Defensive clamping — the DB CheckConstraints reject anything invalid,
         # this keeps direct ORM writes from even getting that far.
         self.likelihood = max(1, min(5, int(self.likelihood or 3)))

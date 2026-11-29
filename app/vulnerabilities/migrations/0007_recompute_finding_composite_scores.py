@@ -30,7 +30,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ('vulnerabilities', '0006_alter_historicalvulnerability_source_and_more'),
         ('guardian', '__latest__'),
-        ('assets', '__latest__'),
+        ('assets', '0008_asset_bcp_policy_asset_drp_policy_and_more'),
     ]
 
     operations = [

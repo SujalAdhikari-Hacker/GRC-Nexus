@@ -2,14 +2,83 @@ import secrets
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
+from django.utils.text import slugify
 from simple_history.models import HistoricalRecords
 
 
-class Department(models.Model):
+class Organization(models.Model):
+    """Client organization (tenant) managed in the multi-tenant GRC platform."""
+
+    STATUS_CHOICES = [
+        ('active',     'Active'),
+        ('onboarding', 'Onboarding'),
+        ('suspended',  'Suspended'),
+        ('archived',   'Archived'),
+    ]
+
     name = models.CharField(max_length=200, unique=True)
+    slug = models.SlugField(max_length=120, unique=True, blank=True)
+    industry = models.CharField(max_length=120, blank=True, default='Technology & SaaS')
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default='active', db_index=True
+    )
+    created_by_auditor = models.ForeignKey(
+        'core.User', null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name='created_organizations',
+        db_column='created_by_auditor_id',
+    )
+    contact_email = models.EmailField(blank=True)
+    notes = models.TextField(blank=True)
+    assigned_frameworks = models.ManyToManyField(
+        'frameworks.Framework', blank=True, related_name='organizations'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        db_table = 'organizations'
+        ordering = ['name']
+        verbose_name = 'Client organization'
+        verbose_name_plural = 'Client organizations'
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base = slugify(self.name)[:100] or 'organization'
+            candidate = base
+            idx = 2
+            while Organization.objects.exclude(pk=self.pk).filter(slug=candidate).exists():
+                candidate = f'{base}-{idx}'[:120]
+                idx += 1
+            self.slug = candidate
+        super().save(*args, **kwargs)
+
+    def get_default_department(self):
+        """Return or create the primary department for this client organization."""
+        dept = self.departments.order_by('id').first()
+        if dept is None:
+            dept, _ = Department.objects.get_or_create(
+                organization=self,
+                name='General Compliance',
+            )
+        return dept
+
+
+class Department(models.Model):
+    organization = models.ForeignKey(
+        Organization, null=True, blank=True,
+        on_delete=models.CASCADE, related_name='departments',
+    )
+    name = models.CharField(max_length=200)
     parent = models.ForeignKey(
         'self', null=True, blank=True,
         on_delete=models.SET_NULL, related_name='children'
@@ -25,10 +94,46 @@ class Department(models.Model):
 
     history = HistoricalRecords()
 
+    class Meta:
+        ordering = ['name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'name'],
+                name='unique_dept_name_per_org',
+            ),
+        ]
+
     def __str__(self):
         return self.name
 
+
 class User(AbstractUser):
+    ROLE_SUPERADMIN = 'SUPERADMIN'
+    ROLE_LEAD_AUDITOR = 'LEAD_AUDITOR'
+    ROLE_AUDIT_ASSISTANT = 'AUDIT_ASSISTANT'
+    ROLE_COMPLIANCE_OFFICER = 'COMPLIANCE_OFFICER'
+
+    ROLE_CHOICES = [
+        (ROLE_SUPERADMIN,         'Superadmin'),
+        (ROLE_LEAD_AUDITOR,       'Lead Auditor'),
+        (ROLE_AUDIT_ASSISTANT,    'Audit Assistant'),
+        (ROLE_COMPLIANCE_OFFICER, 'Compliance Officer'),
+    ]
+
+    ACCOUNT_STATUS_CHOICES = [
+        ('active',    'Active'),
+        ('pending',   'Pending Approval'),
+        ('suspended', 'Suspended'),
+    ]
+
+    role = models.CharField(
+        max_length=30, choices=ROLE_CHOICES,
+        default=ROLE_COMPLIANCE_OFFICER, db_index=True,
+    )
+    account_status = models.CharField(
+        max_length=20, choices=ACCOUNT_STATUS_CHOICES,
+        default='active', db_index=True,
+    )
     department = models.ForeignKey(
         Department, null=True, blank=True,
         on_delete=models.SET_NULL, related_name='users'
@@ -48,6 +153,52 @@ class User(AbstractUser):
 
     def __str__(self):
         return self.username
+
+    def save(self, *args, **kwargs):
+        if self.is_superuser:
+            self.role = self.ROLE_SUPERADMIN
+            self.account_status = 'active'
+            self.is_staff = True
+        elif self.role == self.ROLE_SUPERADMIN:
+            self.is_superuser = True
+            self.is_staff = True
+        if self.account_status in ('pending', 'suspended'):
+            self.is_active = False
+        super().save(*args, **kwargs)
+
+    @property
+    def is_superadmin(self) -> bool:
+        return bool(self.is_superuser or self.role == self.ROLE_SUPERADMIN)
+
+    @property
+    def is_lead_auditor(self) -> bool:
+        return bool(not self.is_superadmin and self.role == self.ROLE_LEAD_AUDITOR)
+
+    @property
+    def is_audit_assistant(self) -> bool:
+        return bool(not self.is_superadmin and self.role == self.ROLE_AUDIT_ASSISTANT)
+
+    @property
+    def is_compliance_officer(self) -> bool:
+        return bool(not self.is_superadmin and self.role == self.ROLE_COMPLIANCE_OFFICER)
+
+    @property
+    def is_auditor(self) -> bool:
+        return bool(self.is_lead_auditor or self.is_audit_assistant)
+
+    @property
+    def can_switch_organizations(self) -> bool:
+        return bool(self.is_superadmin or self.is_lead_auditor or self.is_audit_assistant)
+
+    @property
+    def can_final_approve(self) -> bool:
+        return bool(self.is_superadmin or self.is_lead_auditor)
+
+    @property
+    def role_label(self) -> str:
+        if self.is_superadmin:
+            return 'Superadmin'
+        return dict(self.ROLE_CHOICES).get(self.role, 'Compliance Officer')
 
     def get_session_auth_hash(self):
         if not self.session_nonce:
@@ -93,6 +244,79 @@ def real_users(queryset=None):
     return qs
 
 
+class OrganizationMember(models.Model):
+    """Maps users to client organizations with their role inside that org.
+
+    ``LEAD_AUDITOR`` and ``AUDIT_ASSISTANT`` may belong to multiple client
+    organizations. ``COMPLIANCE_OFFICER`` is strictly locked to a single
+    organization at both model validation and save time.
+    """
+
+    ROLE_IN_ORG_CHOICES = [
+        (User.ROLE_LEAD_AUDITOR,       'Lead Auditor'),
+        (User.ROLE_AUDIT_ASSISTANT,    'Audit Assistant'),
+        (User.ROLE_COMPLIANCE_OFFICER, 'Compliance Officer'),
+    ]
+
+    user = models.ForeignKey(
+        'core.User', on_delete=models.CASCADE, related_name='organization_memberships'
+    )
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name='memberships'
+    )
+    role_in_org = models.CharField(
+        max_length=30,
+        choices=ROLE_IN_ORG_CHOICES,
+        default=User.ROLE_COMPLIANCE_OFFICER,
+    )
+    invited_by = models.ForeignKey(
+        'core.User', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='sent_org_invitations',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        db_table = 'organization_members'
+        ordering = ['organization__name', 'user__username']
+        verbose_name = 'Organization member'
+        verbose_name_plural = 'Organization members'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'organization'],
+                name='unique_user_per_organization',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.user.username} @ {self.organization.name} ({self.get_role_in_org_display()})'
+
+    def clean(self):
+        super().clean()
+        if not self.user_id:
+            return
+        user_role = getattr(self.user, 'role', '')
+        is_officer = (
+            user_role == User.ROLE_COMPLIANCE_OFFICER
+            or self.role_in_org == User.ROLE_COMPLIANCE_OFFICER
+        )
+        if is_officer and not getattr(self.user, 'is_superadmin', False):
+            qs = OrganizationMember.objects.filter(user_id=self.user_id).exclude(
+                organization_id=self.organization_id
+            )
+            if self.pk:
+                qs = qs.exclude(pk=self.pk)
+            if qs.exists():
+                raise ValidationError(
+                    'A Compliance Officer can only belong to a single organization.'
+                )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+
 class UserMFA(models.Model):
     """Per-user TOTP second factor and hashed one-time backup codes."""
 
@@ -112,10 +336,14 @@ class UserMFA(models.Model):
 
 class OrganisationProfile(models.Model):
     """
-    Single-instance model holding organisation-wide facts that don't come
-    from other data — used to build the Business Position summary in the
-    executive report.
+    Organization-level facts that don't come from other data — used to build
+    the Business Position summary in the executive report for a client org
+    (or platform fallback pk=1).
     """
+    organization = models.OneToOneField(
+        Organization, null=True, blank=True,
+        on_delete=models.CASCADE, related_name='profile',
+    )
     executive_sponsor = models.ForeignKey(
         'core.User', null=True, blank=True,
         on_delete=models.SET_NULL,
@@ -174,14 +402,23 @@ class OrganisationProfile(models.Model):
         verbose_name_plural = 'Organisation profile'
 
     def __str__(self):
+        if self.organization_id:
+            return f'Organisation Profile ({self.organization.name})'
         return 'Organisation Profile'
 
     def save(self, *args, **kwargs):
-        self.pk = 1
+        if not self.organization_id:
+            self.pk = 1
         super().save(*args, **kwargs)
 
     @classmethod
-    def get(cls):
+    def get(cls, organization=None):
+        if organization is None:
+            from .tenancy import get_current_organization
+            organization = get_current_organization()
+        if organization is not None:
+            obj, _ = cls.objects.get_or_create(organization=organization)
+            return obj
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
 

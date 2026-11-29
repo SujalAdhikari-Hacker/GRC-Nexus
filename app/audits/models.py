@@ -23,10 +23,12 @@ class Audit(models.Model):
         ('self_assessment', 'Self-Assessment'),
     ]
     STATUS_CHOICES = [
-        ('planned',     'Planned'),
-        ('planning',    'Planning'),
-        ('in_progress', 'In Progress'),
-        ('complete',    'Complete'),
+        ('planned',        'Planned'),
+        ('planning',       'Planning'),
+        ('in_progress',    'In Progress'),
+        ('pending_review', 'Pending Lead Review'),
+        ('approved',       'Approved / Signed Off'),
+        ('complete',       'Complete'),
     ]
 
     name = models.CharField(max_length=300)
@@ -40,6 +42,22 @@ class Audit(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='audits'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='audits', db_index=True,
+    )
+
+    submitted_for_review_by = models.ForeignKey(
+        'core.User', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='audits_submitted_for_review',
+    )
+    submitted_for_review_at = models.DateTimeField(null=True, blank=True)
+    signed_off_by = models.ForeignKey(
+        'core.User', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='signed_off_audits',
+    )
+    signed_off_at = models.DateTimeField(null=True, blank=True)
+    sign_off_notes = models.TextField(blank=True)
 
     start_date = models.DateField(null=True, blank=True)
     end_date = models.DateField(null=True, blank=True)
@@ -68,6 +86,11 @@ class Audit(models.Model):
     class Meta:
         ordering = ['-start_date', 'name']
 
+    def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.name
 
@@ -93,6 +116,13 @@ class EvidenceItem(models.Model):
         ('configuration', 'Configuration'),
         ('log',           'Log'),
     ]
+    REVIEW_STATUS_CHOICES = [
+        ('draft',            'Draft'),
+        ('ready_for_review', 'Ready for Review'),
+        ('prelim_verified',  'Prelim Verified (Assistant)'),
+        ('needs_revision',   'Needs Revision'),
+        ('approved',         'Approved (Lead Sign-Off)'),
+    ]
 
     title = models.CharField(max_length=300)
     evidence_type = models.CharField(max_length=20, choices=TYPE_CHOICES, default='document')
@@ -112,6 +142,26 @@ class EvidenceItem(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='evidence_items'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='evidence_items', db_index=True,
+    )
+
+    review_status = models.CharField(
+        max_length=24, choices=REVIEW_STATUS_CHOICES, default='draft', db_index=True,
+    )
+    prelim_reviewed_by = models.ForeignKey(
+        'core.User', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='prelim_reviewed_evidence',
+    )
+    prelim_reviewed_at = models.DateTimeField(null=True, blank=True)
+    prelim_review_notes = models.TextField(blank=True)
+    approved_by = models.ForeignKey(
+        'core.User', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='approved_evidence',
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approval_notes = models.TextField(blank=True)
 
     url_location = models.CharField(
         max_length=500, blank=True,
@@ -175,6 +225,8 @@ class EvidenceItem(models.Model):
         return ''
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         previous_path = None
         if self.pk:
             previous_path = type(self).objects.filter(pk=self.pk).values_list(
@@ -352,6 +404,10 @@ class ControlTest(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='control_tests'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='control_tests', db_index=True,
+    )
     audit = models.ForeignKey(
         Audit, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='control_tests'
@@ -368,6 +424,11 @@ class ControlTest(models.Model):
 
     def __str__(self):
         return f"{self.control.code} · {self.test_date} · {self.get_result_display()}"
+
+    def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
+        super().save(*args, **kwargs)
 
 
 class AuditFinding(models.Model):
@@ -397,9 +458,10 @@ class AuditFinding(models.Model):
         ('other',                 'Other'),
     ]
     VERIFICATION_CHOICES = [
-        ('pending',  'Pending verification'),
-        ('verified', 'Verified'),
-        ('rejected', 'Rejected'),
+        ('pending',            'Pending verification'),
+        ('submitted_for_lead', 'Submitted for Lead Review'),
+        ('verified',           'Verified'),
+        ('rejected',           'Rejected'),
     ]
 
     title = models.CharField(max_length=300)
@@ -422,6 +484,10 @@ class AuditFinding(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='audit_findings'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='audit_findings', db_index=True,
+    )
 
     due_date = models.DateField(null=True, blank=True)
     closed_date = models.DateField(null=True, blank=True)
@@ -429,11 +495,17 @@ class AuditFinding(models.Model):
     description = models.TextField(blank=True)
     recommendation = models.TextField(blank=True)
 
-    # --- Verification loop: resolved -> verified -> closed -------------------
+    # --- Verification loop: resolved -> submitted_for_lead / verified -> closed ---
     verification_status = models.CharField(
-        max_length=20, choices=VERIFICATION_CHOICES, default='pending',
+        max_length=24, choices=VERIFICATION_CHOICES, default='pending',
         help_text='A finding cannot be closed until remediation is verified.'
     )
+    prelim_verified_by = models.ForeignKey(
+        'core.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='prelim_verified_findings'
+    )
+    prelim_verified_at = models.DateTimeField(null=True, blank=True)
+    prelim_notes = models.TextField(blank=True)
     verified_by = models.ForeignKey(
         'core.User', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='verified_findings'
@@ -511,6 +583,8 @@ class AuditFinding(models.Model):
             })
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         # Enforce the invariant on every write path — forms, admin, management
         # commands and the shell — not just ModelForm validation.
         if self.status == 'closed' and self.verification_status != 'verified':
@@ -533,11 +607,12 @@ class ActionItem(models.Model):
     Multiple items can exist per finding, each with its own owner, due date, and status.
     """
     STATUS_CHOICES = [
-        ('not_started', 'Not Started'),
-        ('in_progress', 'In Progress'),
-        ('blocked',     'Blocked'),
-        ('completed',   'Completed'),
-        ('cancelled',   'Cancelled'),
+        ('not_started',      'Not Started'),
+        ('in_progress',      'In Progress'),
+        ('ready_for_review', 'Ready for Review'),
+        ('blocked',          'Blocked'),
+        ('completed',        'Completed'),
+        ('cancelled',        'Cancelled'),
     ]
     PRIORITY_CHOICES = [
         (1, 'Low'),
@@ -564,6 +639,10 @@ class ActionItem(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT,
         related_name='action_items'
+    )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='action_items', db_index=True,
     )
 
     priority = models.PositiveSmallIntegerField(
@@ -604,6 +683,8 @@ class ActionItem(models.Model):
         return f"{self.action_id or 'NEW'} — {self.title[:60]}"
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         # Auto-generate ID
         if not self.action_id:
             last = ActionItem.objects.exclude(action_id__isnull=True).exclude(action_id='').order_by('-id').first()
@@ -648,11 +729,12 @@ class ActionItem(models.Model):
     @property
     def status_color(self):
         return {
-            'not_started': '#6B7280',
-            'in_progress': '#0284C7',
-            'blocked':     '#EA580C',
-            'completed':   '#059669',
-            'cancelled':   '#94A3B8',
+            'not_started':      '#6B7280',
+            'in_progress':      '#0284C7',
+            'ready_for_review': '#7C3AED',
+            'blocked':          '#EA580C',
+            'completed':        '#059669',
+            'cancelled':        '#94A3B8',
         }.get(self.status, '#6B7280')
 
     @property
@@ -684,3 +766,49 @@ class ActionItem(models.Model):
             return False
         d = self.days_until_due
         return d is not None and 0 <= d <= 7
+
+
+class ReviewComment(models.Model):
+    """Threaded review discussion between Auditors and Compliance Officers."""
+
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='review_comments', db_index=True,
+    )
+    evidence = models.ForeignKey(
+        EvidenceItem, null=True, blank=True,
+        on_delete=models.CASCADE, related_name='review_comments',
+    )
+    finding = models.ForeignKey(
+        AuditFinding, null=True, blank=True,
+        on_delete=models.CASCADE, related_name='review_comments',
+    )
+    author = models.ForeignKey(
+        'core.User', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='audit_review_comments',
+    )
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        ordering = ['created_at']
+        verbose_name = 'Review comment'
+        verbose_name_plural = 'Review comments'
+
+    def __str__(self):
+        target = self.evidence or self.finding or 'Item'
+        return f'Comment by {self.author or "User"} on {target}'
+
+    def save(self, *args, **kwargs):
+        if self.organization_id is None:
+            if self.evidence_id and self.evidence.organization_id:
+                self.organization_id = self.evidence.organization_id
+            elif self.finding_id and self.finding.organization_id:
+                self.organization_id = self.finding.organization_id
+            else:
+                from core.tenancy import assign_organization
+                assign_organization(self)
+        super().save(*args, **kwargs)
+

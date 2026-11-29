@@ -91,6 +91,10 @@ class Incident(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='incidents'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='incidents', db_index=True,
+    )
     handler = models.ForeignKey(
         'core.User', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='handled_incidents',
@@ -190,6 +194,8 @@ class Incident(models.Model):
         return f'{self.reference} - {self.title}'
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         if not self.reference:
             self.reference = self.next_reference()
         self._stamp_lifecycle_dates()

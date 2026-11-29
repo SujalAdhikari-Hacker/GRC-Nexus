@@ -49,7 +49,7 @@ class Vendor(models.Model):
         max_length=20, unique=True, null=True, blank=True, db_index=True,
         help_text='Auto-generated like VEN-0001.'
     )
-    name = models.CharField(max_length=200, unique=True)
+    name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     service = models.CharField(
         max_length=20, choices=SERVICE_CHOICES, default='saas'
@@ -101,6 +101,10 @@ class Vendor(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='vendors'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='vendors', db_index=True,
+    )
     owner_user = models.ForeignKey(
         'core.User', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='owned_vendors'
@@ -150,11 +154,19 @@ class Vendor(models.Model):
         ordering = ['vendor_id']
         verbose_name = 'Vendor'
         verbose_name_plural = 'Vendors'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'name'],
+                name='unique_vendor_name_per_org',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.vendor_id or 'NEW'} — {self.name}"
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         if not self.vendor_id:
             last = Vendor.objects.exclude(vendor_id__isnull=True).exclude(vendor_id='').order_by('-id').first()
             next_num = 1

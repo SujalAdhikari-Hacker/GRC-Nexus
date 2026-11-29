@@ -142,6 +142,10 @@ class Asset(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='assets'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='assets', db_index=True,
+    )
     owner_user = models.ForeignKey(
         'core.User', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='owned_assets'
@@ -226,6 +230,8 @@ class Asset(models.Model):
         return f"{self.asset_id or 'NO-ID'} - {self.name}"
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         if not self.asset_id:
             last = Asset.objects.exclude(asset_id__isnull=True).exclude(asset_id='').order_by('-id').first()
             if last and last.asset_id:

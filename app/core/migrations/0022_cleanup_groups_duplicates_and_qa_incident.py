@@ -77,8 +77,8 @@ class Migration(migrations.Migration):
     dependencies = [
         ('core', '0021_historicaluser_session_nonce_user_session_nonce'),
         ('guardian', '__latest__'),
-        ('assets', '__latest__'),
-        ('incidents', '__latest__'),
+        ('assets', '0008_asset_bcp_policy_asset_drp_policy_and_more'),
+        ('incidents', '0002_historicalincident_nis2_early_warning_submitted_at_and_more'),
         ('auth', '__latest__'),
     ]
 

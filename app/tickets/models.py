@@ -29,13 +29,14 @@ class Ticket(models.Model):
     ]
 
     STATUS_CHOICES = [
-        ('open',        'Open — Unassigned'),
-        ('assigned',    'Assigned'),
-        ('in_progress', 'In Progress'),
-        ('blocked',     'Blocked'),
-        ('resolved',    'Resolved'),
-        ('closed',      'Closed'),
-        ('cancelled',   'Cancelled'),
+        ('open',             'Open — Unassigned'),
+        ('assigned',         'Assigned'),
+        ('in_progress',      'In Progress'),
+        ('ready_for_review', 'Ready for Review'),
+        ('blocked',          'Blocked'),
+        ('resolved',         'Resolved'),
+        ('closed',           'Closed'),
+        ('cancelled',        'Cancelled'),
     ]
 
     # Identification
@@ -64,6 +65,10 @@ class Ticket(models.Model):
     # Ownership & assignment
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='tickets'
+    )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='tickets', db_index=True,
     )
     assigned_to = models.ForeignKey(
         'core.User', on_delete=models.SET_NULL, null=True, blank=True,
@@ -108,6 +113,8 @@ class Ticket(models.Model):
         return f"{self.ticket_id or 'NEW'} — {self.title[:60]}"
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         # Auto-generate ID
         if not self.ticket_id:
             last = Ticket.objects.exclude(ticket_id__isnull=True).exclude(ticket_id='').order_by('-id').first()
@@ -143,13 +150,14 @@ class Ticket(models.Model):
     @property
     def status_color(self):
         return {
-            'open':        '#DC2626',
-            'assigned':    '#D97706',
-            'in_progress': '#0284C7',
-            'blocked':     '#EA580C',
-            'resolved':    '#059669',
-            'closed':      '#6B7280',
-            'cancelled':   '#94A3B8',
+            'open':             '#DC2626',
+            'assigned':         '#D97706',
+            'in_progress':      '#0284C7',
+            'ready_for_review': '#7C3AED',
+            'blocked':          '#EA580C',
+            'resolved':         '#059669',
+            'closed':           '#6B7280',
+            'cancelled':        '#94A3B8',
         }.get(self.status, '#6B7280')
 
     @property

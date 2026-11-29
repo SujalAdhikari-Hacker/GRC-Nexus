@@ -87,6 +87,14 @@ class AuditLog(models.Model):
     object_id = models.CharField(max_length=64, blank=True, db_index=True)
     object_repr = models.CharField(max_length=300, blank=True)
     record_department = models.CharField(max_length=150, blank=True)
+    organization = models.ForeignKey(
+        'core.Organization',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='audit_logs',
+    )
+    organization_name = models.CharField(max_length=200, blank=True, db_index=True)
     changes = models.JSONField(default=list, blank=True)
     summary = models.TextField(blank=True)
 
@@ -174,6 +182,8 @@ def format_audit_log_line(entry: AuditLog) -> str:
 
     where_parts = [p for p in (entry.http_method, entry.path) if p]
     where_str = ' '.join(where_parts) if where_parts else 'internal'
+    if entry.organization_name:
+        where_str += f' [org={entry.organization_name}]'
     if entry.record_department:
         where_str += f' [record_dept={entry.record_department}]'
 
@@ -232,6 +242,7 @@ def format_audit_jsonl_line(entry: AuditLog) -> str:
         },
         'where': {
             'path': redact(entry.path),
+            'organization': entry.organization_name,
             'record_department': entry.record_department,
         },
         'how': {
@@ -299,10 +310,14 @@ def _actor_metadata(actor) -> tuple[object, str, str, str, str]:
     if actor is not None and getattr(actor, 'is_authenticated', False):
         username = (getattr(actor, 'username', '') or '')[:150]
         full_name = (actor.get_full_name() or '')[:255] if hasattr(actor, 'get_full_name') else ''
-        if getattr(actor, 'is_superuser', False):
+        if getattr(actor, 'is_superuser', False) or getattr(actor, 'is_superadmin', False):
             role = 'Superadmin'
+        elif getattr(actor, 'role', '') in ('LEAD_AUDITOR', 'AUDIT_ASSISTANT'):
+            role = actor.role_label
         elif getattr(actor, 'is_hod', False):
             role = 'HOD'
+        elif getattr(actor, 'role', '') == 'COMPLIANCE_OFFICER':
+            role = 'Compliance Officer'
         else:
             role = 'Standard Staff'
         dept = getattr(actor, 'department', None)
@@ -323,6 +338,7 @@ def record_audit_event(
     object_id: str = '',
     object_repr: str = '',
     record_department: str = '',
+    organization=None,
     changes: list | None = None,
     summary: str = '',
     source: str | None = None,
@@ -343,6 +359,8 @@ def record_audit_event(
         user_agent = (request.META.get('HTTP_USER_AGENT', '') or '')[:300]
         request_id = (getattr(request, 'request_id', '') or '')[:64]
         default_source = 'admin' if path.startswith('/admin/') else 'web'
+        if organization is None:
+            organization = getattr(request, 'organization', None)
     else:
         if actor is None:
             ctx_actor = ctx.get('actor')
@@ -354,6 +372,14 @@ def record_audit_event(
         user_agent = (ctx.get('user_agent') or '')[:300]
         request_id = (ctx.get('request_id') or '')[:64]
         default_source = ctx.get('source') or ('admin' if path.startswith('/admin/') else ('web' if path else 'cli'))
+        if organization is None:
+            organization = ctx.get('organization')
+
+    if organization is None:
+        from .tenancy import get_current_organization
+        organization = get_current_organization()
+    org_id = getattr(organization, 'pk', None)
+    org_name = (getattr(organization, 'name', '') or '')[:200]
 
     actor_obj, username, full_name, role, dept_name = _actor_metadata(actor)
     if actor_username is not None:
@@ -385,6 +411,8 @@ def record_audit_event(
                 object_id=str(object_id)[:64],
                 object_repr=redact(object_repr)[:300],
                 record_department=str(record_department)[:150],
+                organization_id=org_id,
+                organization_name=org_name,
                 changes=changes or [],
                 summary=redact(summary),
                 http_method=http_method,

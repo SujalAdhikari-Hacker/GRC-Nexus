@@ -76,6 +76,11 @@ class ComplianceAssessment(_dj_models.Model):
         Department, on_delete=_dj_models.PROTECT,
         related_name='compliance_assessments'
     )
+    organization = _dj_models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=_dj_models.CASCADE, related_name='compliance_assessments',
+        db_index=True,
+    )
     assessment_date = _dj_models.DateField(
         help_text='When this assessment started'
     )
@@ -107,6 +112,8 @@ class ComplianceAssessment(_dj_models.Model):
         return f"{self.assessment_id or 'NEW'} — {self.name}"
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         if not self.assessment_id:
             last = ComplianceAssessment.objects.exclude(assessment_id__isnull=True).exclude(assessment_id='').order_by('-id').first()
             next_num = 1

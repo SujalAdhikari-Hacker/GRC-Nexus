@@ -1,0 +1,147 @@
+"""Multi-tenant context helpers and organization access resolvers.
+
+The active client organization for an HTTP request is bound to a contextvar by
+``core.middleware.TenantMiddleware`` and cleared in ``finally``. Model save
+hooks, scoping helpers, correlation queries and notification emitters inspect
+``get_current_organization()`` when no explicit organization is passed.
+"""
+from __future__ import annotations
+
+import contextvars
+
+from django.db.models import Q
+
+_current_org: contextvars.ContextVar = contextvars.ContextVar(
+    '_grc_current_organization', default=None
+)
+
+
+def set_current_organization(org):
+    """Bind the active Organization instance (or None for global mode)."""
+    return _current_org.set(org)
+
+
+def get_current_organization():
+    """Return the active Organization for the current request/context, or None."""
+    return _current_org.get()
+
+
+def reset_current_organization(token) -> None:
+    """Restore the previous contextvar token."""
+    _current_org.reset(token)
+
+
+def get_accessible_organizations(user):
+    """Return the QuerySet of Organizations ``user`` is authorised to access."""
+    from core.models import Organization
+
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return Organization.objects.none()
+
+    if getattr(user, 'is_superadmin', False):
+        return Organization.objects.all().order_by('name')
+
+    role = getattr(user, 'role', '')
+    if role == user.ROLE_LEAD_AUDITOR:
+        return (
+            Organization.objects.filter(
+                Q(created_by_auditor=user) | Q(memberships__user=user)
+            )
+            .distinct()
+            .order_by('name')
+        )
+
+    if role == user.ROLE_AUDIT_ASSISTANT:
+        return (
+            Organization.objects.filter(
+                memberships__user=user,
+                status__in=('active', 'onboarding'),
+            )
+            .distinct()
+            .order_by('name')
+        )
+
+    # COMPLIANCE_OFFICER (and any fallback non-auditor): locked strictly to 1 org
+    org_ids = list(
+        user.organization_memberships.values_list('organization_id', flat=True)[:1]
+    )
+    if org_ids:
+        return Organization.objects.filter(pk__in=org_ids)
+    dept = getattr(user, 'department', None)
+    if dept and getattr(dept, 'organization_id', None):
+        return Organization.objects.filter(pk=dept.organization_id)
+    return Organization.objects.none()
+
+
+def get_default_organization_for_user(user):
+    """Return the single locked organization for a Compliance Officer, or None."""
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return None
+    if getattr(user, 'is_compliance_officer', False):
+        return get_accessible_organizations(user).first()
+    return None
+
+
+def user_can_access_organization(user, org_or_id) -> bool:
+    """Return True if ``user`` is explicitly authorised for ``org_or_id``."""
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return False
+    org_id = getattr(org_or_id, 'pk', org_or_id)
+    if org_id is None:
+        return bool(getattr(user, 'is_superadmin', False))
+    try:
+        org_id = int(org_id)
+    except (TypeError, ValueError):
+        return False
+    if getattr(user, 'is_superadmin', False):
+        from core.models import Organization
+        return Organization.objects.filter(pk=org_id).exists()
+    return get_accessible_organizations(user).filter(pk=org_id).exists()
+
+
+def resolve_object_organization(obj):
+    """Walk common relations to resolve an operational model instance's Organization."""
+    from django.db.models import Model
+
+    if obj is None:
+        return None
+    if getattr(obj, 'organization', None) is not None:
+        return obj.organization
+    if obj.__class__.__name__ == 'Organization':
+        return obj
+    visited = set()
+    curr = obj
+    while curr is not None and id(curr) not in visited:
+        visited.add(id(curr))
+        org = getattr(curr, 'organization', None)
+        if org is not None:
+            return org
+        for dept_attr in ('owner_dept', 'department'):
+            dept = getattr(curr, dept_attr, None)
+            if dept is not None and getattr(dept, 'organization', None) is not None:
+                return dept.organization
+        next_parent = None
+        for rel in (
+            'audit', 'risk', 'control', 'vendor', 'policy', 'asset',
+            'evidence', 'assessment', 'finding', 'kri', 'ticket',
+        ):
+            parent = getattr(curr, rel, None)
+            if isinstance(parent, Model) and parent is not curr:
+                next_parent = parent
+                break
+        curr = next_parent
+    return None
+
+
+def assign_organization(obj) -> None:
+    """Populate ``obj.organization`` from owner_dept/parent or current tenant context."""
+    if not hasattr(obj, 'organization_id'):
+        return
+    if getattr(obj, 'organization_id', None) is not None:
+        return
+    org = resolve_object_organization(obj)
+    if org is None:
+        org = get_current_organization()
+    if org is not None:
+        obj.organization = org
+

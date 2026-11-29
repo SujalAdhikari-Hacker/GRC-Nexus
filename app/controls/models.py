@@ -70,7 +70,7 @@ class Control(models.Model):
 
     name = models.CharField(max_length=300)
     code = models.CharField(
-        max_length=50, unique=True,
+        max_length=50,
         help_text='Control ID, e.g. CTL-AC-001'
     )
     description = models.TextField(blank=True)
@@ -108,6 +108,10 @@ class Control(models.Model):
 
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='controls'
+    )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='controls', db_index=True,
     )
     owner_user = models.ForeignKey(
         'core.User', on_delete=models.SET_NULL, null=True, blank=True,
@@ -149,6 +153,10 @@ class Control(models.Model):
                 check=models.Q(effectiveness__in=[0, 1, 3, 5]),
                 name='control_effectiveness_valid',
             ),
+            models.UniqueConstraint(
+                fields=['organization', 'code'],
+                name='unique_control_code_per_org',
+            ),
         ]
 
     def __str__(self):
@@ -174,6 +182,8 @@ class Control(models.Model):
             raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
         # Auto-sync numeric effectiveness from rating
         self.effectiveness = self.EFFECTIVENESS_SCORES.get(self.effectiveness_rating, 0)
         super().save(*args, **kwargs)

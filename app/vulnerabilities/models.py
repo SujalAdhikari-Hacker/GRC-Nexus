@@ -118,6 +118,10 @@ class Finding(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='findings'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='vuln_findings', db_index=True,
+    )
 
     port = models.CharField(max_length=20, blank=True)
     evidence = models.TextField(blank=True)
@@ -186,6 +190,8 @@ class Finding(models.Model):
     def save(self, *args, **kwargs):
         if self.asset_id and not self.owner_dept_id:
             self.owner_dept = self.asset.owner_dept
+        from core.tenancy import assign_organization
+        assign_organization(self)
 
         # Auto-compute SLA if not set
         if not self.sla_due_date and self.discovered_date:

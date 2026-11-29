@@ -54,6 +54,10 @@ class Notification(models.Model):
         # only thing that decides who sees it.
         null=True, blank=True,
     )
+    organization = models.ForeignKey(
+        'core.Organization', on_delete=models.CASCADE,
+        null=True, blank=True, related_name='notifications', db_index=True,
+    )
     # Optional single-user target. When set, the notification is delivered to
     # that one person (e.g. the named approver on a risk exception) in addition
     # to its owning department.
@@ -150,13 +154,22 @@ class Notification(models.Model):
             self.save(update_fields=['is_cleared', 'cleared_at'])
 
 
-def create_notification(kind, title, action_url, owner_dept, ref_obj=None, recipient=None):
+def create_notification(kind, title, action_url, owner_dept, ref_obj=None, recipient=None, organization=None):
     """Create a notification, skipping if an identical active one already exists.
 
     ``recipient`` targets a single user (in addition to the owning department).
     """
     if owner_dept is None and recipient is None:
         return None
+
+    if organization is None:
+        organization = getattr(owner_dept, 'organization', None)
+    if organization is None and ref_obj is not None:
+        from .tenancy import resolve_object_organization
+        organization = resolve_object_organization(ref_obj)
+    if organization is None:
+        from .tenancy import get_current_organization
+        organization = get_current_organization()
 
     ref_model = ''
     ref_id = None
@@ -177,6 +190,7 @@ def create_notification(kind, title, action_url, owner_dept, ref_obj=None, recip
 
     notification = Notification.objects.create(
         owner_dept=owner_dept,
+        organization=organization,
         recipient=recipient,
         kind=kind,
         title=title,

@@ -70,6 +70,10 @@ class KRI(models.Model):
     owner_dept = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name='kris'
     )
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='kris', db_index=True,
+    )
 
     linked_risks = models.ManyToManyField(
         Risk, blank=True, related_name='kris',
@@ -102,6 +106,11 @@ class KRI(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.get_category_display()})"
+
+    def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
+        super().save(*args, **kwargs)
 
     def clean(self):
         """Reject threshold configurations that would make the RAG maths nonsensical.
