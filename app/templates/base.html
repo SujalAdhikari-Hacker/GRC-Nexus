@@ -59,40 +59,88 @@
         <button type="button" class="sidebar-close" id="sidebarClose" aria-label="Close navigation">
             <i class="bi bi-x-lg" aria-hidden="true"></i>
         </button>
-        <a href="{% url 'core:dashboard' %}" class="brand" aria-label="GRC Nexus — dashboard">
+        <a href="{% if in_workspace_hub %}{% if is_superadmin %}{% url 'core:platform_dashboard' %}{% else %}{% url 'core:portfolio' %}{% endif %}{% else %}{% url 'core:dashboard' %}{% endif %}" class="brand" aria-label="GRC Nexus — dashboard">
             <img src="{% static 'img/logo.svg' %}" class="brand-mark" alt="GRC Nexus">
             <div style="line-height:1.1; min-width:0; flex:1;">
                 <div class="brand-name">GRC Nexus</div>
                 <div class="brand-tagline">From Assets to Assurance</div>
             </div>
-            <span class="brand-version">v4.0.0</span>
+            {% if is_superadmin %}
+            <span class="brand-version" title="{% if update_available %}Update available on GitHub: v{{ update_status.latest_version }}{% else %}Installed version{% endif %}">
+                v{{ app_version }}{% if update_available %}<span class="brand-version-dot" aria-label="Update available"></span>{% endif %}
+            </span>
+            {% else %}
+            <span class="brand-version">v{{ app_version }}</span>
+            {% endif %}
         </a>
 
         <nav class="nav">
 
-            {# ==================== WORKSPACE ==================== #}
-            <div class="sidebar-section-head">Workspace</div>
+        {% if in_workspace_hub %}
+            {# ==================== LAYER 1: ORGANIZATION / PLATFORM HUB ==================== #}
+            <div class="sidebar-section-head">Workspace Hub</div>
             {% if is_superadmin %}
             <a href="{% url 'core:platform_dashboard' %}" class="sidebar-link d-flex {% if ns == 'core' and 'platform' in urlname %}active{% endif %}">
-                <i class="bi bi-shield-lock"></i><span>Platform Admin</span>
+                <i class="bi bi-shield-lock"></i><span>Platform Overview</span>
             </a>
             {% endif %}
-            {% if can_switch_organizations %}
             <a href="{% url 'core:portfolio' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'portfolio' or ns == 'core' and 'org_' in urlname %}active{% endif %}">
-                <i class="bi bi-buildings"></i><span>Client Portfolio</span>
+                <i class="bi bi-buildings"></i><span>{% if is_audit_assistant %}Assigned Clients{% else %}Client Organizations{% endif %}</span>
+            </a>
+            {% if is_lead_auditor or is_superadmin %}
+            <a href="{% url 'core:org_create' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'org_create' %}active{% endif %}">
+                <i class="bi bi-building-add"></i><span>Onboard Client</span>
             </a>
             {% endif %}
+            {% if is_superadmin %}
+            <a href="{% url 'core:history' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'history' %}active{% endif %}">
+                <i class="bi bi-clock-history"></i><span>Global Audit Logs</span>
+            </a>
+            <a href="{% url 'core:system_updates' %}" class="sidebar-link d-flex {% if ns == 'core' and 'system_updates' in urlname %}active{% endif %}">
+                <i class="bi bi-cloud-arrow-down"></i><span>System Updates</span>
+                {% if update_available %}<span class="sidebar-badge sidebar-badge-amber" title="New GitHub release available">New</span>{% endif %}
+            </a>
+            {% endif %}
+
+            <div class="sidebar-section-head">System</div>
+            <a href="{% url 'core:settings' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'settings' %}active{% endif %}">
+                <i class="bi bi-gear"></i><span>Settings</span>
+            </a>
+            {% if is_superadmin %}
+            <a href="{% url 'core:service_runs' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'service_runs' %}active{% endif %}">
+                <i class="bi bi-activity"></i><span>Service Runs</span>
+            </a>
+            {% endif %}
+            <a href="{% url 'core:help' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'help' %}active{% endif %}">
+                <i class="bi bi-question-circle"></i><span>Help</span>
+            </a>
+        {% else %}
+            {# ==================== LAYER 2: CLIENT ORGANIZATION GRC WORKSPACE ==================== #}
+            {% if active_organization %}
+            <div class="sidebar-client-card">
+                <div class="sidebar-client-label">Active Client Organization</div>
+                <div class="sidebar-client-name" title="{{ active_organization.name }}">{{ active_organization.name }}</div>
+                {% if active_organization.industry %}
+                <div class="sidebar-client-meta">{{ active_organization.industry|truncatechars:26 }}</div>
+                {% endif %}
+                {% if can_switch_organizations %}
+                <form method="post" action="{% url 'core:org_exit' %}" class="mt-2 mb-0">
+                    {% csrf_token %}
+                    <button type="submit" class="sidebar-exit-btn">
+                        <i class="bi bi-arrow-left"></i> All Organizations
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+            {% endif %}
+
+            <div class="sidebar-section-head">Workspace</div>
             <a href="{% url 'core:dashboard' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'dashboard' %}active{% endif %}">
-                <i class="bi bi-grid-1x2"></i><span>{% if is_compliance_officer %}Compliance Portal{% else %}Dashboard{% endif %}</span>
+                <i class="bi bi-grid-1x2"></i><span>{% if is_compliance_officer %}Compliance Portal{% else %}GRC Overview{% endif %}</span>
             </a>
             <a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener" class="sidebar-link d-flex">
                 <i class="bi bi-file-earmark-pdf"></i><span>Executive Report</span>
             </a>
-            {% if is_superadmin %}
-            <a href="{% url 'core:history' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'history' %}active{% endif %}">
-                <i class="bi bi-clock-history"></i><span>Audit Logs</span>
-            </a>
-            {% endif %}
             {% if not is_compliance_officer and user.is_hod or is_superadmin or is_lead_auditor %}
             <a href="{% url 'core:data_exchange' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'data_exchange' %}active{% endif %}">
                 <i class="bi bi-arrow-left-right"></i><span>Import / Export</span>
@@ -163,10 +211,20 @@
             {# ==================== ADMINISTRATION ==================== #}
             {% if is_superadmin or is_lead_auditor or user.is_hod and not is_compliance_officer %}
             <div class="sidebar-section-head">Administration</div>
+            {% if active_organization and is_lead_auditor or active_organization and is_superadmin %}
+            <a href="{% url 'core:org_members' active_organization.pk %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'org_members' %}active{% endif %}">
+                <i class="bi bi-people"></i><span>Client Team</span>
+            </a>
+            <a href="{% url 'core:org_frameworks' active_organization.pk %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'org_frameworks' %}active{% endif %}">
+                <i class="bi bi-sliders"></i><span>Org Frameworks</span>
+            </a>
+            {% else %}
             <a href="{% url 'core:users_list' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'users_list' or ns == 'core' and urlname == 'user_create' or ns == 'core' and urlname == 'user_update' or ns == 'core' and 'department' in urlname or ns == 'core' and urlname == 'roles_permissions' or ns == 'core' and urlname == 'service_runs' %}active{% endif %}">
                 <i class="bi bi-people"></i><span>Team &amp; Access</span>
             </a>
             {% endif %}
+            {% endif %}
+        {% endif %}
 
         </nav>
 
@@ -175,7 +233,7 @@
             <div class="user-info">
                 <div class="user-name">{{ user.username }}</div>
                 <div class="user-role">
-                    {{ user.role_label }}{% if active_organization %} · {{ active_organization.name|truncatechars:18 }}{% endif %}
+                    {{ user.role_label }}{% if active_organization and not in_workspace_hub %} · {{ active_organization.name|truncatechars:18 }}{% endif %}
                 </div>
             </div>
             <button type="button" class="btn-icon" data-theme-toggle title="Toggle theme" aria-label="Toggle colour theme">
@@ -198,15 +256,15 @@
                 {% endblock %}
             </div>
             <div class="topbar-actions">
-                {% if can_switch_organizations %}
+                {% if can_switch_organizations and not in_workspace_hub %}
                 <div class="dropdown">
                     <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle d-flex align-items-center gap-1"
                             data-bs-toggle="dropdown" aria-expanded="false" id="companySwitcherBtn" title="Switch active client organization">
                         <i class="bi bi-buildings"></i>
-                        <span class="d-none d-md-inline">{% if active_organization %}{{ active_organization.name|truncatechars:22 }}{% elif is_superadmin %}Global Platform{% else %}Select Client...{% endif %}</span>
+                        <span class="d-none d-md-inline">{% if active_organization %}{{ active_organization.name|truncatechars:22 }}{% else %}Select Client...{% endif %}</span>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="companySwitcherBtn" style="min-width: 240px;">
-                        <li class="dropdown-header small text-uppercase">Active Client Organization</li>
+                        <li class="dropdown-header small text-uppercase">Switch Client Organization</li>
                         {% for org_opt in accessible_organizations %}
                         <li>
                             <form method="post" action="{% url 'core:org_switch' %}" class="m-0">
@@ -221,22 +279,21 @@
                         {% empty %}
                         <li><span class="dropdown-item-text small text-muted">No organizations assigned</span></li>
                         {% endfor %}
-                        {% if is_superadmin %}
                         <li><hr class="dropdown-divider"></li>
                         <li>
-                            <form method="post" action="{% url 'core:org_switch' %}" class="m-0">
+                            <form method="post" action="{% url 'core:org_exit' %}" class="m-0">
                                 {% csrf_token %}
-                                <input type="hidden" name="organization_id" value="global">
-                                <button type="submit" class="dropdown-item {% if not active_organization %}active{% endif %}">
-                                    <i class="bi bi-globe me-1"></i> Global Platform View
+                                <button type="submit" class="dropdown-item small">
+                                    <i class="bi bi-arrow-left me-1"></i> Back to All Organizations
                                 </button>
                             </form>
                         </li>
-                        {% endif %}
-                        <li><hr class="dropdown-divider"></li>
-                        <li><a class="dropdown-item small" href="{% url 'core:portfolio' %}"><i class="bi bi-grid me-1"></i> Open Client Portfolio</a></li>
                     </ul>
                 </div>
+                {% elif can_switch_organizations and in_workspace_hub and active_organization %}
+                <a href="{% url 'core:dashboard' %}" class="btn btn-sm btn-outline-primary d-none d-md-inline-flex align-items-center gap-1" title="Return to {{ active_organization.name }} GRC Workspace">
+                    <i class="bi bi-box-arrow-in-right"></i> Resume {{ active_organization.name|truncatechars:18 }}
+                </a>
                 {% elif active_organization %}
                 <span class="badge bg-light text-dark border d-none d-md-inline-flex align-items-center gap-1" title="Assigned Organization">
                     <i class="bi bi-building"></i> {{ active_organization.name|truncatechars:24 }}
@@ -319,6 +376,60 @@
         </header>
 
         <div class="content">
+            {% if is_superadmin and show_update_prompt and update_status %}
+                <div class="update-banner" id="updatePromptBanner" role="region" aria-label="Platform update notification">
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="bi bi-stars text-warning fs-5" aria-hidden="true"></i>
+                        <div>
+                            <strong>GRC Nexus v{{ update_status.latest_version }} is available on GitHub</strong>
+                            <span class="ms-1">(installed: <code>v{{ app_version }}</code>).</span>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-warning" data-bs-toggle="modal" data-bs-target="#releaseUpdateModal">
+                            <i class="bi bi-cloud-arrow-down"></i> Review &amp; Update
+                        </button>
+                        <form method="post" action="{% url 'core:system_updates_dismiss' %}" class="m-0">
+                            {% csrf_token %}
+                            <input type="hidden" name="version" value="{{ update_status.latest_version }}">
+                            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                            <button type="submit" class="btn btn-sm btn-outline-secondary">Remind on Next Release</button>
+                        </form>
+                    </div>
+                </div>
+                <div class="modal fade" id="releaseUpdateModal" tabindex="-1" aria-labelledby="releaseUpdateModalLabel" aria-hidden="true">
+                    <div class="modal-dialog modal-lg modal-dialog-centered">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title" id="releaseUpdateModalLabel">
+                                    <i class="bi bi-cloud-arrow-down text-warning"></i> Update Available: GRC Nexus v{{ update_status.latest_version }}
+                                </h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                            </div>
+                            <div class="modal-body">
+                                <p class="small text-muted mb-2">
+                                    A new release (<strong>{{ update_status.release_name }}</strong>) was published on GitHub. Your instance is running <code>v{{ app_version }}</code>.
+                                </p>
+                                <div class="small fw-semibold mb-1">Release Notes</div>
+                                <pre class="bg-light border rounded p-3 small update-banner-notes mb-3">{{ update_status.release_notes|default:"See GitHub release page for changelog details." }}</pre>
+                                <div class="small fw-semibold mb-1">Upgrade Commands</div>
+                                <pre class="bg-dark text-light rounded p-2 small mb-0">git pull origin main &amp;&amp; docker compose up -d --build &amp;&amp; docker exec grc-web-1 python manage.py migrate --noinput</pre>
+                            </div>
+                            <div class="modal-footer justify-content-between">
+                                <a href="{% url 'core:system_updates' %}" class="btn btn-sm btn-outline-dark">Open Updates Page</a>
+                                <div class="d-flex gap-2">
+                                    {% if update_status.release_url %}
+                                    <a href="{{ update_status.release_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">
+                                        <i class="bi bi-box-arrow-up-right"></i> View on GitHub
+                                    </a>
+                                    {% endif %}
+                                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            {% endif %}
             {% if messages %}
                 <div aria-live="polite" aria-atomic="true">
                 {% for message in messages %}
@@ -346,8 +457,9 @@
         <footer class="app-footer">
             <div class="app-footer-links">
                 <a href="{% url 'core:help' %}">Help</a>
-                <a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener">Executive Report</a>
+                {% if not in_workspace_hub %}<a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener">Executive Report</a>{% endif %}
                 {% if is_superadmin %}<a href="{% url 'core:history' %}">Audit Logs</a>{% endif %}
+                {% if is_superadmin %}<a href="{% url 'core:system_updates' %}">Updates (v{{ app_version }})</a>{% endif %}
                 <a href="{% url 'core:settings' %}">Settings</a>
             </div>
             <div class="app-footer-copy">

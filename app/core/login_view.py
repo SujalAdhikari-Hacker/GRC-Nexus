@@ -38,6 +38,9 @@ class ThrottledLoginView(DjangoLoginView):
         # lookup below runs with an empty app.user_id and sees no MFA row.
         user = self.request.user
         RLSMiddleware.activate_for_user(user)
+        if getattr(user, 'can_switch_organizations', False):
+            # Start each fresh multi-org session in Layer 1 (Organization / Platform Hub).
+            self.request.session.pop('active_organization_id', None)
 
         now = time.time()
         idle_limit, absolute_limit = session_timeouts_for_user(user)

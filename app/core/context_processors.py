@@ -220,10 +220,15 @@ def user_preference_context(request):
 
 
 def tenant_context(request):
-    """Expose active client organization and 4-tier RBAC flags to every template."""
+    """Expose active client organization, 4-tier RBAC flags, and hub-vs-client state."""
+    from django.conf import settings
+
     user = getattr(request, 'user', None)
     is_auth = user is not None and getattr(user, 'is_authenticated', False)
     active_org = getattr(request, 'organization', None)
+    accessible_orgs = getattr(request, 'accessible_organizations', [])
+    is_superadmin = bool(is_auth and getattr(user, 'is_superadmin', False))
+    can_switch = bool(is_auth and getattr(user, 'can_switch_organizations', False))
     is_comp_officer = False
     if is_auth and getattr(user, 'is_compliance_officer', False):
         if active_org is not None:
@@ -234,15 +239,76 @@ def tenant_context(request):
                 is_comp_officer = _is_tenant_compliance_officer(user)
             except Exception:
                 is_comp_officer = False
+
+    path = getattr(request, 'path', '') or ''
+    is_hub_route = path.startswith((
+        '/portfolio/',
+        '/platform/',
+        '/organizations/',
+        '/system/updates/',
+    )) or (is_superadmin and path.startswith('/history/'))
+
+    in_workspace_hub = bool(
+        is_auth
+        and can_switch
+        and (
+            is_hub_route
+            or (
+                active_org is None
+                and (getattr(user, 'is_auditor', False) or bool(accessible_orgs))
+            )
+        )
+    )
+
     return {
         'active_organization': active_org,
-        'accessible_organizations': getattr(request, 'accessible_organizations', []),
-        'can_switch_organizations': bool(
-            is_auth and getattr(user, 'can_switch_organizations', False)
-        ),
-        'is_superadmin': bool(is_auth and getattr(user, 'is_superadmin', False)),
+        'accessible_organizations': accessible_orgs,
+        'can_switch_organizations': can_switch,
+        'in_workspace_hub': in_workspace_hub,
+        'app_version': getattr(settings, 'APP_VERSION', '4.0.0'),
+        'is_superadmin': is_superadmin,
         'is_lead_auditor': bool(is_auth and getattr(user, 'is_lead_auditor', False)),
         'is_audit_assistant': bool(is_auth and getattr(user, 'is_audit_assistant', False)),
         'is_compliance_officer': is_comp_officer,
         'can_final_approve': bool(is_auth and getattr(user, 'can_final_approve', False)),
     }
+
+
+def update_context(request):
+    """Expose GitHub Release update status and per-release prompt flag for Superadmins."""
+    from django.conf import settings
+
+    empty = {
+        'app_version': getattr(settings, 'APP_VERSION', '4.0.0'),
+        'update_status': None,
+        'update_available': False,
+        'show_update_prompt': False,
+    }
+    user = getattr(request, 'user', None)
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return empty
+    if not getattr(user, 'is_superadmin', False):
+        return empty
+
+    try:
+        from core.settings_model import UserPreference
+        from core.updates import get_cached_release_status
+
+        status = get_cached_release_status(auto_fetch=True)
+        if not isinstance(status, dict):
+            return empty
+        update_available = bool(status.get('update_available'))
+        latest = status.get('latest_version') or ''
+        dismissed = ''
+        if update_available:
+            pref = UserPreference.get_for(user)
+            dismissed = getattr(pref, 'dismissed_update_version', '') if pref else ''
+        show_prompt = bool(update_available and latest and latest != dismissed)
+        return {
+            'app_version': getattr(settings, 'APP_VERSION', '4.0.0'),
+            'update_status': status,
+            'update_available': update_available,
+            'show_update_prompt': show_prompt,
+        }
+    except Exception:
+        return empty

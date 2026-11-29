@@ -25,10 +25,16 @@ from .tenancy_views import (
     OrganizationUpdateView,
     PlatformAdminDashboardView,
     PortfolioDashboardView,
+    exit_organization,
     platform_auditor_action,
     platform_create_lead_auditor,
     platform_org_status,
     switch_organization,
+)
+from .update_views import (
+    SystemUpdatesView,
+    check_updates_now,
+    dismiss_update_prompt,
 )
 from .exchange_views import DataExchangeView, DataExportView
 from .mfa_views import (
@@ -41,6 +47,7 @@ urlpatterns = [
     path('', DashboardView.as_view(), name='dashboard'),
     path('portfolio/', PortfolioDashboardView.as_view(), name='portfolio'),
     path('organizations/switch/', switch_organization, name='org_switch'),
+    path('organizations/exit/', exit_organization, name='org_exit'),
     path('organizations/new/', OrganizationCreateView.as_view(), name='org_create'),
     path('organizations/<int:pk>/edit/', OrganizationUpdateView.as_view(), name='org_update'),
     path('organizations/<int:pk>/members/', OrganizationMembersView.as_view(), name='org_members'),
@@ -50,6 +57,10 @@ urlpatterns = [
     path('platform/auditors/new/', platform_create_lead_auditor, name='platform_create_auditor'),
     path('platform/auditors/<int:pk>/action/', platform_auditor_action, name='platform_auditor_action'),
     path('platform/organizations/<int:pk>/status/', platform_org_status, name='platform_org_status'),
+
+    path('system/updates/', SystemUpdatesView.as_view(), name='system_updates'),
+    path('system/updates/check/', check_updates_now, name='system_updates_check'),
+    path('system/updates/dismiss/', dismiss_update_prompt, name='system_updates_dismiss'),
 
     path('search/', global_search, name='search'),
 

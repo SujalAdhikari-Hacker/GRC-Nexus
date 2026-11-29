@@ -1897,3 +1897,97 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .incidents-table {
     min-width: 980px;
 }
+
+/* ============================================================
+   TWO-LAYER MULTI-TENANT SIDEBAR & GITHUB UPDATE BANNER
+   ============================================================ */
+.brand-version {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+a.brand-version:hover {
+    background: var(--brand-700);
+    color: var(--text-inverse);
+}
+.brand-version-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #F59E0B;
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25);
+    display: inline-block;
+}
+
+.sidebar-client-card {
+    margin: 2px 6px 10px;
+    padding: 10px 11px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--brand-800);
+    border-radius: var(--r-sm);
+}
+.sidebar-client-label {
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent-400);
+    font-weight: 600;
+    margin-bottom: 2px;
+}
+.sidebar-client-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-inverse);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sidebar-client-meta {
+    font-size: 11px;
+    color: var(--brand-400);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sidebar-exit-btn {
+    width: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 8px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--brand-200);
+    background: var(--brand-800);
+    border: 1px solid var(--brand-700);
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+.sidebar-exit-btn:hover {
+    background: var(--brand-700);
+    color: #FFFFFF;
+}
+
+.update-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    background: #FFFBEB;
+    border: 1px solid #FDE68A;
+    border-left: 4px solid #D97706;
+    border-radius: var(--r-sm);
+    color: #78350F;
+    font-size: 13px;
+}
+.update-banner-notes {
+    max-height: 260px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+}

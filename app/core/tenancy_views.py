@@ -235,6 +235,26 @@ def switch_organization(request):
     return redirect(next_url or reverse('core:dashboard'))
 
 
+@login_required
+@require_POST
+def exit_organization(request):
+    """Return to Layer 1 Hub by clearing the active client organization from session."""
+    user = request.user
+    if not getattr(user, 'can_switch_organizations', False):
+        raise PermissionDenied('Compliance Officers cannot exit their assigned organization.')
+
+    request.session.pop('active_organization_id', None)
+    set_current_organization(None)
+    target = (request.POST.get('target') or '').strip()
+    messages.info(
+        request,
+        'Returned to Workspace Hub. Select a client organization to open its GRC workspace.',
+    )
+    if target == 'platform' and getattr(user, 'is_superadmin', False):
+        return redirect('core:platform_dashboard')
+    return redirect('core:portfolio')
+
+
 class OrganizationCreateView(LeadAuditorOrSuperadminMixin, CreateView):
     """Onboard a new client organization (Lead Auditor / Superadmin only)."""
 

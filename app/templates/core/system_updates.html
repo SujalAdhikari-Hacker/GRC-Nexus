@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}System Updates · Superadmin{% endblock %}
+{% block breadcrumb %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb mb-0">
+    <li class="breadcrumb-item"><a href="{% url 'core:platform_dashboard' %}">Platform Admin</a></li>
+    <li class="breadcrumb-item active">System Updates</li>
+  </ol>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h4 class="mb-0"><i class="bi bi-cloud-arrow-down"></i> Platform Release &amp; Updates</h4>
+        <small class="text-muted">
+            Checks GitHub Releases on <code>{{ github_repo }}</code> and notifies you whenever a newer version is published.
+        </small>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{% url 'core:platform_dashboard' %}" class="btn btn-sm btn-outline-secondary">
+            <i class="bi bi-arrow-left"></i> Platform Admin
+        </a>
+        <form method="post" action="{% url 'core:system_updates_check' %}" class="m-0">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" class="btn btn-sm btn-primary" id="checkUpdatesBtn">
+                <i class="bi bi-arrow-repeat"></i> Check for Updates
+            </button>
+        </form>
+    </div>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-md-4">
+        <div class="stat-card h-100">
+            <div class="value">v{{ app_version }}</div>
+            <div class="label"><i class="bi bi-box-seam"></i> Installed Version</div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="stat-card h-100">
+            {% if release_status and release_status.latest_version %}
+                <div class="value {% if release_status.update_available %}text-warning{% else %}text-success{% endif %}">
+                    v{{ release_status.latest_version }}
+                </div>
+                <div class="label"><i class="bi bi-github"></i> Latest GitHub Release</div>
+            {% elif release_status and release_status.status == 'no_releases' %}
+                <div class="value fs-6 text-muted">No GitHub Releases</div>
+                <div class="label"><i class="bi bi-github"></i> Release Stream</div>
+            {% else %}
+                <div class="value fs-6 text-muted">Not Checked Yet</div>
+                <div class="label"><i class="bi bi-github"></i> Click "Check for Updates"</div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="stat-card h-100">
+            {% if release_status and release_status.update_available %}
+                <div class="value fs-5 text-warning">Update Available</div>
+                <div class="label">New release ready for upgrade</div>
+            {% elif release_status and release_status.status == 'up_to_date' %}
+                <div class="value fs-5 text-success">Up to Date</div>
+                <div class="label">Running the latest GitHub release</div>
+            {% elif release_status and release_status.status == 'error' %}
+                <div class="value fs-5 text-danger">Check Failed</div>
+                <div class="label">{{ release_status.error|truncatechars:60 }}</div>
+            {% else %}
+                <div class="value fs-5 text-secondary">Idle</div>
+                <div class="label">Automatic checks run every 6h</div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+{% if release_status and release_status.update_available %}
+<div class="card border-warning mb-3">
+    <div class="card-header bg-warning-subtle d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <strong><i class="bi bi-stars"></i> Release v{{ release_status.latest_version }} — {{ release_status.release_name }}</strong>
+        {% if release_status.published_at %}
+        <small class="text-muted">Published: {{ release_status.published_at|slice:":10" }}</small>
+        {% endif %}
+    </div>
+    <div class="card-body">
+        <h6 class="text-muted text-uppercase small mb-2">Release Notes</h6>
+        <pre class="bg-light border rounded p-3 small mb-3" style="white-space: pre-wrap;">{{ release_status.release_notes|default:"No release notes provided." }}</pre>
+        <div class="d-flex flex-wrap gap-2">
+            {% if release_status.release_url %}
+            <a href="{{ release_status.release_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-dark">
+                <i class="bi bi-box-arrow-up-right"></i> View Release on GitHub
+            </a>
+            {% endif %}
+            {% if dismissed_version != release_status.latest_version %}
+            <form method="post" action="{% url 'core:system_updates_dismiss' %}" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="version" value="{{ release_status.latest_version }}">
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button type="submit" class="btn btn-sm btn-outline-secondary">Remind Me on Next Release</button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-terminal"></i> Docker Upgrade Procedure</strong>
+        <button type="button" class="btn btn-sm btn-outline-dark" id="copyUpgradeCmdBtn">
+            <i class="bi bi-clipboard"></i> Copy Commands
+        </button>
+    </div>
+    <div class="card-body">
+        <p class="small text-muted mb-2">
+            Run these commands on the host server to pull the latest release, rebuild containers, apply schema migrations, and refresh PostgreSQL RLS:
+        </p>
+        <pre class="bg-dark text-light rounded p-3 small mb-0" id="upgradeCmdBlock">git pull origin main
+docker compose up -d --build
+docker exec grc-web-1 python manage.py migrate --noinput
+docker exec grc-web-1 python manage.py enable_rls</pre>
+    </div>
+</div>
+
+<script nonce="{{ csp_nonce }}">
+(function () {
+    const btn = document.getElementById('copyUpgradeCmdBtn');
+    const block = document.getElementById('upgradeCmdBlock');
+    if (!btn || !block || !navigator.clipboard) return;
+    btn.addEventListener('click', function () {
+        navigator.clipboard.writeText(block.textContent.trim()).then(function () {
+            btn.innerHTML = '<i class="bi bi-check2"></i> Copied';
+            setTimeout(function () {
+                btn.innerHTML = '<i class="bi bi-clipboard"></i> Copy Commands';
+            }, 2000);
+        });
+    });
+})();
+</script>
+{% endblock %}

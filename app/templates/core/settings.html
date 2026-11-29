@@ -21,6 +21,31 @@
         <i class="bi bi-gear"></i> Configure SMTP
     </a>
 </div>
+<div class="card mb-3">
+    <div class="card-body d-flex flex-wrap gap-3 align-items-center justify-content-between py-2">
+        <div>
+            <strong><i class="bi bi-cloud-arrow-down"></i> GRC Nexus Updates</strong>
+            <div class="small text-muted">
+                Installed version: <code>v{{ app_version }}</code>
+                {% if update_available and update_status %}
+                    · <span class="text-warning-emphasis fw-semibold">New release available: v{{ update_status.latest_version }}</span>
+                {% elif update_status and update_status.status == 'up_to_date' %}
+                    · <span class="text-success">Up to date</span>
+                {% endif %}
+            </div>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{% url 'core:system_updates' %}" class="btn btn-sm btn-outline-dark">Release Details</a>
+            <form method="post" action="{% url 'core:system_updates_check' %}" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button type="submit" class="btn btn-sm btn-primary" id="settingsCheckUpdatesBtn">
+                    <i class="bi bi-arrow-repeat"></i> Check for Updates
+                </button>
+            </form>
+        </div>
+    </div>
+</div>
 {% endif %}
 <div class="row g-3">
     <div class="col-md-8">

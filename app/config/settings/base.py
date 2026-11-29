@@ -27,6 +27,15 @@ AUDIT_LOG_MAX_BYTES = config('AUDIT_LOG_MAX_BYTES', default=10 * 1024 * 1024, ca
 AUDIT_LOG_BACKUP_COUNT = config('AUDIT_LOG_BACKUP_COUNT', default=10, cast=int)
 
 # --------------------------------------------------------------------------
+# Release & GitHub Update Checker
+# --------------------------------------------------------------------------
+APP_VERSION = config('APP_VERSION', default='4.0.0')
+GITHUB_REPO = config('GITHUB_REPO', default='SujalAdhikari-Hacker/GRC-Nexus')
+GITHUB_TOKEN = config('GITHUB_TOKEN', default='')
+UPDATE_CHECK_ENABLED = config('UPDATE_CHECK_ENABLED', default=not _IS_TEST, cast=bool)
+UPDATE_CHECK_CACHE_TTL = config('UPDATE_CHECK_CACHE_TTL', default=6 * 3600, cast=int)
+
+# --------------------------------------------------------------------------
 # Core
 # --------------------------------------------------------------------------
 SECRET_KEY = config('SECRET_KEY')
@@ -111,6 +120,7 @@ MIDDLEWARE = [
     'core.middleware.MFAEnforcementMiddleware',
     'core.middleware.ForcePasswordChangeMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'core.middleware.WorkspaceGateMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'core.middleware.UserTimezoneMiddleware',
     'django_htmx.middleware.HtmxMiddleware',
@@ -138,6 +148,7 @@ TEMPLATES = [
                 'core.context_processors.notification_sections',
                 'core.context_processors.user_preference_context',
                 'core.context_processors.tenant_context',
+                'core.context_processors.update_context',
                 'core.context_processors.security_context',
             ],
         },

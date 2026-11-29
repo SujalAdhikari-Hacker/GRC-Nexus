@@ -117,6 +117,12 @@ class UserPreference(models.Model):
         default=True,
         help_text='Incident SLA slips and GDPR breach-notification deadlines.',
     )
+    dismissed_update_version = models.CharField(
+        max_length=40,
+        blank=True,
+        default='',
+        help_text='Latest GitHub release tag dismissed by this superadmin; re-prompts on newer releases.',
+    )
 
     updated_at = models.DateTimeField(auto_now=True)
     history = HistoricalRecords()

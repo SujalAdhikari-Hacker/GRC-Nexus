@@ -129,6 +129,67 @@ class TenantMiddleware:
             reset_current_organization(token)
 
 
+class WorkspaceGateMiddleware:
+    """Enforce Layer 1 -> Layer 2 multi-tenant flow before opening client GRC modules.
+
+    Superadmins (when client organizations exist), Lead Auditors, and Audit
+    Assistants must pick a client organization before opening client GRC views.
+    Compliance Officers are locked to one organization and bypass Layer 1.
+    """
+
+    _CLIENT_GRC_PREFIXES = (
+        '/assets/',
+        '/vendors/',
+        '/policies/',
+        '/risks/',
+        '/controls/',
+        '/frameworks/',
+        '/vulnerabilities/',
+        '/kris/',
+        '/audits/',
+        '/tickets/',
+        '/incidents/',
+        '/threatintel/',
+        '/data-exchange/',
+        '/reports/executive/',
+    )
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    @classmethod
+    def is_client_grc_path(cls, path: str) -> bool:
+        return path == '/' or path.startswith(cls._CLIENT_GRC_PREFIXES)
+
+    def __call__(self, request):
+        user = getattr(request, 'user', None)
+        if (
+            user is not None
+            and getattr(user, 'is_authenticated', False)
+            and getattr(user, 'can_switch_organizations', False)
+            and getattr(request, 'organization', None) is None
+            and self.is_client_grc_path(request.path)
+        ):
+            should_gate = bool(
+                getattr(user, 'is_auditor', False)
+                or (
+                    getattr(user, 'is_superadmin', False)
+                    and bool(getattr(request, 'accessible_organizations', []))
+                )
+            )
+            if should_gate:
+                from django.contrib import messages
+                from django.shortcuts import redirect
+
+                messages.info(
+                    request,
+                    'Select a client organization to open its GRC workspace.',
+                )
+                return redirect('core:portfolio')
+
+        return self.get_response(request)
+
+
 class RLSMiddleware:
     """Set the PostgreSQL row-level-security context for each request.
 
