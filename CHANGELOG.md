@@ -6,6 +6,33 @@ All notable changes to GRC Nexus are recorded here. The format follows
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-11-29
+
+Major architecture release pivoting GRC Nexus into a **Multi-Tenant B2B External Audit & GRC Platform** with strict PostgreSQL RLS tenant isolation, four-tier RBAC, a two-layer workspace shell, forensic superadmin audit logging, and GitHub Release update checking (`578` tests passing).
+
+### Added
+
+- **Multi-Tenant Organization Model & Tenant Scoping** (`core/models.py`, `core/tenancy.py`). Added `Organization`, `OrganizationMember`, and nullable `organization_id` foreign keys across all operational GRC models (`Asset`, `Vendor`, `Policy`, `Control`, `Risk`, `RiskAppetite`, `ComplianceAssessment`, `Finding`, `KRI`, `Audit`, `EvidenceItem`, `ControlTest`, `AuditFinding`, `ActionItem`, `ReviewComment`, `Ticket`, `Incident`, `Notification`, `AuditLog`, `Department`, `OrganisationProfile`).
+- **Four-Tier Role-Based Access Control (RBAC):**
+  - `SUPERADMIN`: Global platform management panel (`/platform/`), Lead Auditor provisioning/approval/suspension, platform-wide organization monitoring, and global forensic audit logs.
+  - `LEAD_AUDITOR`: Multi-organization portfolio (`/portfolio/`), client onboarding (`/organizations/new/`), framework assignment, team invites (`/organizations/<pk>/members/`), and final audit/evidence/finding/policy sign-off & approval.
+  - `AUDIT_ASSISTANT`: Scoped strictly to assigned client organizations, preliminary evidence verification, review comment threads, and submission for Lead Auditor sign-off (blocked from org creation, invites, deletes, and final sign-off).
+  - `COMPLIANCE_OFFICER`: Strictly locked to a single organization (`OrganizationMember.clean()` + `TenantMiddleware`), bypasses multi-company selection straight to the Client Compliance Portal (`/`), uploads evidence, submits policies, marks items `ready_for_review`, and replies to auditor comments.
+- **Database-Layer Multi-Tenant RLS (`core/rls.py`):** Added `grc_can_access_org(bigint)` SQL function and `FORCE ROW LEVEL SECURITY` policies scoped by `app.organization_id`, keeping legacy single-department compatibility when `organization_id IS NULL`.
+- **Strict Two-Layer Workspace UI & Route Gate (`WorkspaceGateMiddleware`, `base.html`):** Separates the initial **Organization / Platform Hub** (zero GRC module clutter right after login) from the **Client Organization GRC Workspace** (with an Active Client card, `← All Organizations` exit action `/organizations/exit/`, and topbar quick-switcher). Direct GRC module URLs redirect cleanly to `/portfolio/` until an organization is selected.
+- **Two-Stage Audit & Evidence Review Workflows (`audits/`, `policies/`, `tickets/`):** Added `ReviewComment` threads, preliminary verification vs. Lead Auditor final sign-off on audits/evidence/findings, and `ready_for_review` transitions for Compliance Officers.
+- **Superadmin-Only Forensic Audit Logs (`core/audit_log.py`, `core/audit_signals.py`, `/history/`):** Restricted `/history/` strictly to `SUPERADMIN`, capturing WHO, WHAT (field-level before -> after diffs), WHERE (HTTP route, org, department), HOW (Web UI / Admin / CLI, IP, user-agent, request ID), and WHEN, persisted both in PostgreSQL (`AuditLog`) and rotating `audit_trail.log` / `audit_trail.jsonl` files.
+- **GitHub Releases Update Checker & Per-Release Prompt (`core/updates.py`, `core/update_views.py`, `/system/updates/`):** Queries GitHub Releases (`SujalAdhikari-Hacker/GRC-Nexus`), exposes Superadmin `"Check for Updates"` controls in Platform Admin, Settings, and `/system/updates/`, and surfaces an automatic banner/modal when a newer release ships (with per-release snooze via `UserPreference.dismissed_update_version`).
+- **Multi-Tenant Seed Command (`seed_multitenant`):** Provisions `Himalayan FinTech Ltd.`, `Everest Health Systems`, and 4-tier demo RBAC accounts.
+
+### Changed
+
+- **New GRC Nexus Brand Identity:** Updated app logo (`logo.svg`, `logo.png`), favicons (`favicon.svg`, `favicon.ico`, `favicon-32.png`, `apple-touch-icon.png`), login branding, PDF report header logo, and repository README logo (`docs/branding/grc-nexus-logo.png`).
+
+### Fixed
+
+- **Phase 1 & Phase 2 RBAC, UI & Workflow Hardening:** Closed dead-end action buttons across audits, frameworks, risks, vendors, and CVEs; aligned `AuditFinding` edit/verify flows, user/department pickers, and read-only org oversight templates; excluded `organizations_assigned_frameworks` and hardened `core_auditlog` PostgreSQL RLS policies; guarded `RLSMiddleware` against masking inner transaction failures and aligned `tenant_context` for legacy single-org compatibility.
+
 ## [3.3.0] - 2026-11-28
 
 Security hardening, RBAC/RLS completion, scanner & executive reporting automation, and 1-click governance workflows.

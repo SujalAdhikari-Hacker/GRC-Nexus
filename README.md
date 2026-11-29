@@ -12,8 +12,8 @@
 [![Django](https://img.shields.io/badge/django-5.2-092E20?logo=django&logoColor=white)](https://www.djangoproject.com/)
 [![PostgreSQL](https://img.shields.io/badge/postgresql-16-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
-[![Release](https://img.shields.io/badge/release-v3.3.0-00A8E8)](https://github.com/SujalAdhikari-Hacker/GRC-Nexus/releases/tag/v3.3.0)
-[![Tests](https://img.shields.io/badge/tests-537%20passing-brightgreen)](#testing)
+[![Release](https://img.shields.io/badge/release-v4.0.0-00A8E8)](https://github.com/SujalAdhikari-Hacker/GRC-Nexus/releases/tag/v4.0.0)
+[![Tests](https://img.shields.io/badge/tests-578%20passing-brightgreen)](#testing)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 </div>
@@ -22,14 +22,14 @@
 
 ## Overview
 
-**GRC Nexus** is a full-stack Governance, Risk and Compliance platform built around
-**department-level ownership**. Every Head of Department owns their own risks, controls and
-policies; the executive layer sees the org-wide picture. It is a single, correlated graph of
-assets, vendors, risks, controls, policies, frameworks, audits and vulnerabilities — not a set
-of disconnected registers.
+**GRC Nexus** is a full-stack **Multi-Tenant B2B GRC & External Audit Management Platform** built for external Lead Auditors, Audit Assistants, and client Compliance Officers. Each client organization has strictly isolated assets, vendors, risks, controls, policies, frameworks, audits, evidence, findings, tickets, and incidents enforced in Python and PostgreSQL Row-Level Security (`FORCE ROW LEVEL SECURITY`).
 
-It is designed for mid-size organisations and for security/GRC practitioners who want a
-realistic, self-hostable platform rather than a spreadsheet sprawl.
+- **Two-Layer Multi-Tenant Workspace:** Auditors sign into a clean **Organization Hub** (`/portfolio/`) first, then enter an isolated **Client Organization GRC Workspace** with 1-click organization switching or `← All Organizations` exit.
+- **Four-Tier RBAC:** Dedicated permissions and views for `SUPERADMIN`, `LEAD_AUDITOR`, `AUDIT_ASSISTANT`, and single-org-locked `COMPLIANCE_OFFICER`.
+- **Two-Stage Sign-Off & Review Threads:** Preliminary verification and submission by `AUDIT_ASSISTANT`, `ready_for_review` evidence/policy/task submissions by `COMPLIANCE_OFFICER`, and final approval/sign-off by `LEAD_AUDITOR`.
+- **Forensic Superadmin Audit Logs & GitHub Release Updater:** Superadmin-only field-level audit trail (`/history/`, rotating `.log`/`.jsonl` files) plus built-in GitHub Releases update detection (`/system/updates/`).
+
+It is designed for audit practices, mid-size organisations, and security/GRC practitioners who want a realistic, self-hostable platform rather than spreadsheet sprawl.
 
 ---
 
