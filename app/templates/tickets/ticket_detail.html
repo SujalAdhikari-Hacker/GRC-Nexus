@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load permissions_tags %}
 {% block title %}Ticket {{ ticket.ticket_id }}{% endblock %}
 {% block breadcrumb %}
 <nav aria-label="breadcrumb">
@@ -16,7 +17,9 @@
         <small class="text-muted">{{ ticket.get_source_display }} · {{ ticket.owner_dept.name }}</small>
     </div>
     <div class="d-flex gap-2">
+        {% if ticket|can_change:user %}
         <a href="{% url 'tickets:update' ticket.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
+        {% endif %}
         {% if user.is_superuser %}
         <a href="{% url 'admin:tickets_ticket_change' ticket.pk %}" class="btn btn-sm btn-outline-dark">Admin</a>
         {% endif %}
@@ -66,6 +69,7 @@
                     <li class="list-group-item text-muted text-center small">No comments yet.</li>
                 {% endfor %}
             </ul>
+            {% if ticket|can_change:user %}
             <div class="card-footer bg-white">
                 <form method="post" action="{% url 'tickets:add_comment' ticket.pk %}">
                     {% csrf_token %}
@@ -75,11 +79,12 @@
                     </div>
                 </form>
             </div>
+            {% endif %}
         </div>
     </div>
 
     <div class="col-md-4">
-        {% if not ticket.assigned_to_id and ticket.status == 'open' %}
+        {% if ticket|can_change:user and not ticket.assigned_to_id and ticket.status == 'open' %}
             <div class="card mb-3 border-left-amber">
                 <div class="card-header bg-white"><strong><i class="bi bi-person-plus"></i> Available to claim</strong></div>
                 <div class="card-body">
@@ -92,39 +97,41 @@
             </div>
         {% endif %}
 
-        {% if user.is_hod or user.is_superuser %}
-        <div class="card mb-3">
-            <div class="card-header bg-white"><strong>Assign to user</strong></div>
-            <div class="card-body">
-                <form method="post" action="{% url 'tickets:assign' ticket.pk %}">
-                    {% csrf_token %}
-                    <select name="assigned_to" class="form-select form-select-sm mb-2">
-                        <option value="">— Choose user —</option>
-                        {% for u in ticket.owner_dept.users.all %}
-                            <option value="{{ u.pk }}" {% if ticket.assigned_to_id == u.pk %}selected{% endif %}>{{ u.username }}</option>
-                        {% endfor %}
-                    </select>
-                    <button type="submit" class="btn btn-sm btn-dark w-100">Assign</button>
-                </form>
+        {% if ticket|can_change:user %}
+            {% if user.is_hod or user.is_superuser %}
+            <div class="card mb-3">
+                <div class="card-header bg-white"><strong>Assign to user</strong></div>
+                <div class="card-body">
+                    <form method="post" action="{% url 'tickets:assign' ticket.pk %}">
+                        {% csrf_token %}
+                        <select name="assigned_to" class="form-select form-select-sm mb-2">
+                            <option value="">— Choose user —</option>
+                            {% for u in ticket.owner_dept.users.all %}
+                                <option value="{{ u.pk }}" {% if ticket.assigned_to_id == u.pk %}selected{% endif %}>{{ u.username }}</option>
+                            {% endfor %}
+                        </select>
+                        <button type="submit" class="btn btn-sm btn-dark w-100">Assign</button>
+                    </form>
+                </div>
             </div>
-        </div>
-        {% endif %}
+            {% endif %}
 
-        <div class="card">
-            <div class="card-header bg-white"><strong>Update status</strong></div>
-            <div class="card-body">
-                <form method="post" action="{% url 'tickets:update_status' ticket.pk %}">
-                    {% csrf_token %}
-                    <select name="status" class="form-select form-select-sm mb-2">
-                        {% for val, label in ticket.STATUS_CHOICES %}
-                            <option value="{{ val }}" {% if ticket.status == val %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                    <textarea name="resolution_notes" rows="3" class="form-control form-control-sm mb-2" placeholder="Resolution notes (required when closing)">{{ ticket.resolution_notes }}</textarea>
-                    <button type="submit" class="btn btn-sm btn-dark w-100">Update</button>
-                </form>
+            <div class="card">
+                <div class="card-header bg-white"><strong>Update status</strong></div>
+                <div class="card-body">
+                    <form method="post" action="{% url 'tickets:update_status' ticket.pk %}">
+                        {% csrf_token %}
+                        <select name="status" class="form-select form-select-sm mb-2">
+                            {% for val, label in ticket.STATUS_CHOICES %}
+                                <option value="{{ val }}" {% if ticket.status == val %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                        <textarea name="resolution_notes" rows="3" class="form-control form-control-sm mb-2" placeholder="Resolution notes (required when closing)">{{ ticket.resolution_notes }}</textarea>
+                        <button type="submit" class="btn btn-sm btn-dark w-100">Update</button>
+                    </form>
+                </div>
             </div>
-        </div>
+        {% endif %}
 
         <div class="card mt-3">
             <div class="card-header bg-white"><strong>Metadata</strong></div>

@@ -9,22 +9,24 @@ from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
 from django.views.decorators.http import require_POST
-from django.views.generic import DeleteView, DetailView, FormView, ListView
+from django.views.generic import DeleteView, DetailView, FormView, ListView, UpdateView
 from django.urls import reverse, reverse_lazy
 
 from core.input_validation import boolean, choice, integer, search_query
 from core.mixins import (
     ChangeScopedMixin,
     CsvExportMixin,
+    DepartmentPinnedMixin,
     DepartmentScopedMixin,
     HODOrSuperuserMixin,
     exclude_anonymous_user_from_form,
     scope_queryset,
     user_can_change,
+    writable_queryset,
 )
 from core.reports import ReportMixin
 
-from .forms import ManualVulnerabilityForm, ScannerImportForm
+from .forms import FindingUpdateForm, ManualVulnerabilityForm, ScannerImportForm
 from .models import Finding, Vulnerability, composite_score_breakdown
 from .scanner_import import import_scanner_upload
 from .services import cascade_finding_to_risk, enrich_vulnerability
@@ -146,6 +148,51 @@ class FindingDetailView(DepartmentScopedMixin, DetailView):
         ctx = super().get_context_data(**kwargs)
         ctx['score_breakdown'] = composite_score_breakdown(self.object)
         return ctx
+
+
+class FindingUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
+    """In-app edit workflow for vulnerability findings."""
+
+    model = Finding
+    form_class = FindingUpdateForm
+    template_name = 'vulnerabilities/finding_form.html'
+    context_object_name = 'finding'
+    department_field = 'owner_dept'
+
+    def form_valid(self, form):
+        form.instance.updated_by = self.request.user
+        response = super().form_valid(form)
+        messages.success(self.request, f'Finding updated: {self.object.vulnerability}')
+        return response
+
+    def get_success_url(self):
+        return reverse('vulnerabilities:finding_detail', kwargs={'pk': self.object.pk})
+
+
+@login_required
+@require_POST
+def finding_update_status(request, pk):
+    """Quick workflow status update for a department-writable finding."""
+    finding = get_object_or_404(Finding, pk=pk)
+    if not user_can_change(request.user, finding):
+        raise PermissionDenied('You do not have permission to update this finding.')
+
+    new_status = (request.POST.get('status') or '').strip()
+    valid_statuses = {code for code, _ in Finding.STATUS_CHOICES}
+    if new_status not in valid_statuses:
+        messages.error(request, 'Invalid finding status.')
+        return redirect('vulnerabilities:finding_detail', pk=finding.pk)
+
+    finding.status = new_status
+    if 'remediation_notes' in request.POST:
+        finding.remediation_notes = request.POST.get('remediation_notes', '').strip()
+    finding.updated_by = request.user
+    finding.save()
+    messages.success(
+        request,
+        f'Finding status updated to {finding.get_status_display()}.',
+    )
+    return redirect('vulnerabilities:finding_detail', pk=finding.pk)
 
 
 # ============================================================
@@ -384,8 +431,14 @@ class ManualVulnerabilityCreateView(LoginRequiredMixin, FormView):
         return redirect('vulnerabilities:finding_detail', pk=finding.pk)
 
     def get_form(self, form_class=None):
-        form = super().get_form(form_class)
-        return exclude_anonymous_user_from_form(form, user=self.request.user)
+        form = exclude_anonymous_user_from_form(
+            super().get_form(form_class), user=self.request.user,
+        )
+        if not self.request.user.is_superuser and 'asset' in form.fields:
+            form.fields['asset'].queryset = writable_queryset(
+                form.fields['asset'].queryset, self.request.user,
+            )
+        return form
 
     def get_initial(self):
         return {

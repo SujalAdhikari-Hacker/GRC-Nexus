@@ -64,7 +64,7 @@
                 {% if readings %}
                     <canvas id="kriTrendChart"></canvas>
                 {% else %}
-                    <div class="text-muted text-center pt-5">No readings recorded yet. Log the first reading below.</div>
+                    <div class="text-muted text-center pt-5">No readings recorded yet.{% if kri|can_change:user %} Log the first reading below.{% endif %}</div>
                 {% endif %}
             </div>
         </div>

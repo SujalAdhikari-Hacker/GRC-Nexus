@@ -1,6 +1,7 @@
 from django.urls import path
 from .views import (
-    FindingListView, FindingDetailView, FindingDeleteView,
+    FindingListView, FindingDetailView, FindingUpdateView, FindingDeleteView,
+    finding_update_status,
     VulnerabilityListView, VulnerabilityDetailView,
     enrich_vulnerability_view, cascade_finding_view,
     LiveCVEFeedView,
@@ -18,6 +19,8 @@ urlpatterns = [
     path('manual/new/', ManualVulnerabilityCreateView.as_view(), name='manual_create'),
     path('import/', ScannerImportView.as_view(), name='scanner_import'),
     path('findings/<int:pk>/', FindingDetailView.as_view(), name='finding_detail'),
+    path('findings/<int:pk>/edit/', FindingUpdateView.as_view(), name='finding_update'),
+    path('findings/<int:pk>/status/', finding_update_status, name='finding_update_status'),
     path('findings/<int:pk>/delete/', FindingDeleteView.as_view(), name='finding_delete'),
     path('findings/<int:pk>/create-risk/', cascade_finding_view, name='finding_cascade'),
     path('cves/', VulnerabilityListView.as_view(), name='vulnerability_list'),

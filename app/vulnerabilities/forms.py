@@ -118,3 +118,37 @@ class ScannerImportForm(forms.Form):
             qs = qs.none()
         self.fields['default_asset'].queryset = qs.order_by('asset_id')
 
+
+class FindingUpdateForm(forms.ModelForm):
+    """In-app edit form for vulnerability finding workflow and remediation details."""
+
+    class Meta:
+        model = Finding
+        fields = [
+            'port',
+            'status',
+            'assigned_to',
+            'assigned_team',
+            'sla_due_date',
+            'evidence',
+            'solution',
+            'remediation_notes',
+        ]
+        widgets = {
+            'port': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. 443/tcp'}),
+            'status': forms.Select(attrs={'class': 'form-select'}),
+            'assigned_to': forms.Select(attrs={'class': 'form-select'}),
+            'assigned_team': forms.Select(attrs={'class': 'form-select'}),
+            'sla_due_date': forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}),
+            'evidence': forms.Textarea(attrs={'rows': 3, 'class': 'form-control'}),
+            'solution': forms.Textarea(attrs={'rows': 3, 'class': 'form-control'}),
+            'remediation_notes': forms.Textarea(attrs={'rows': 3, 'class': 'form-control'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from core.models import Department, real_users
+
+        self.fields['assigned_to'].queryset = real_users().filter(is_active=True).order_by('username')
+        self.fields['assigned_team'].queryset = Department.objects.all().order_by('name')
+

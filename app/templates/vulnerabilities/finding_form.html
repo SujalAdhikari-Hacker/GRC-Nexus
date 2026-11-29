@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Edit Finding — {{ finding.vulnerability.cve_id|default:finding.vulnerability.title|truncatechars:36 }}{% endblock %}
+{% block breadcrumb %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb mb-0">
+    <li class="breadcrumb-item"><a href="{% url 'vulnerabilities:finding_list' %}">Vulnerabilities</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'vulnerabilities:finding_detail' finding.pk %}">{{ finding.vulnerability.cve_id|default:"Finding" }}</a></li>
+    <li class="breadcrumb-item active">Edit</li>
+  </ol>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+        <h5 class="mb-0">Edit Vulnerability Finding</h5>
+        <small class="text-muted">{{ finding.vulnerability }} · Asset <code>{{ finding.asset.asset_id }}</code></small>
+    </div>
+    <a href="{% url 'vulnerabilities:finding_detail' finding.pk %}" class="btn btn-sm btn-outline-secondary">Back to Finding</a>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        <form method="post">
+            {% csrf_token %}
+            {% if form.non_field_errors %}
+                <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+            {% endif %}
+            <div class="row g-3">
+                <div class="col-md-3">
+                    <label class="form-label" for="{{ form.status.id_for_label }}">{{ form.status.label }}</label>
+                    {{ form.status }}
+                    {% if form.status.errors %}<div class="text-danger small">{{ form.status.errors|join:", " }}</div>{% endif %}
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label" for="{{ form.port.id_for_label }}">{{ form.port.label }}</label>
+                    {{ form.port }}
+                    {% if form.port.errors %}<div class="text-danger small">{{ form.port.errors|join:", " }}</div>{% endif %}
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label" for="{{ form.sla_due_date.id_for_label }}">{{ form.sla_due_date.label }}</label>
+                    {{ form.sla_due_date }}
+                    {% if form.sla_due_date.errors %}<div class="text-danger small">{{ form.sla_due_date.errors|join:", " }}</div>{% endif %}
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label" for="{{ form.assigned_team.id_for_label }}">{{ form.assigned_team.label }}</label>
+                    {{ form.assigned_team }}
+                    {% if form.assigned_team.errors %}<div class="text-danger small">{{ form.assigned_team.errors|join:", " }}</div>{% endif %}
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" for="{{ form.assigned_to.id_for_label }}">{{ form.assigned_to.label }}</label>
+                    {{ form.assigned_to }}
+                    {% if form.assigned_to.errors %}<div class="text-danger small">{{ form.assigned_to.errors|join:", " }}</div>{% endif %}
+                </div>
+                <div class="col-12">
+                    <label class="form-label" for="{{ form.evidence.id_for_label }}">{{ form.evidence.label }}</label>
+                    {{ form.evidence }}
+                    {% if form.evidence.errors %}<div class="text-danger small">{{ form.evidence.errors|join:", " }}</div>{% endif %}
+                </div>
+                <div class="col-12">
+                    <label class="form-label" for="{{ form.solution.id_for_label }}">{{ form.solution.label }}</label>
+                    {{ form.solution }}
+                    {% if form.solution.errors %}<div class="text-danger small">{{ form.solution.errors|join:", " }}</div>{% endif %}
+                </div>
+                <div class="col-12">
+                    <label class="form-label" for="{{ form.remediation_notes.id_for_label }}">{{ form.remediation_notes.label }}</label>
+                    {{ form.remediation_notes }}
+                    {% if form.remediation_notes.errors %}<div class="text-danger small">{{ form.remediation_notes.errors|join:", " }}</div>{% endif %}
+                </div>
+            </div>
+            <div class="mt-3 d-flex gap-2">
+                <button type="submit" class="btn btn-dark">Save Changes</button>
+                <a href="{% url 'vulnerabilities:finding_detail' finding.pk %}" class="btn btn-outline-secondary">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

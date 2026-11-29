@@ -3373,3 +3373,148 @@ class Phase2FormAndUserAdminTests(TestCase):
         a_form = exclude_anonymous_user_from_form(AssetForm(), user=self.hod_a)
         self.assertNotIn(vendor_b, list(a_form.fields['vendor'].queryset))
         self.assertIn(vendor_a, list(a_form.fields['vendor'].queryset))
+
+
+class Phase2WorkflowAndButtonGuardTests(TestCase):
+    """Regressions for read-only button guards and Finding edit/status workflow."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from assets.models import Asset, AssetCategory
+        from controls.models import Control
+        from kris.models import KRI
+        from risks.models import Risk, RiskCategory
+        from tickets.models import Ticket
+        from vendors.models import Vendor
+        from vulnerabilities.models import Finding, Vulnerability
+
+        cls.dept_a = Department.objects.create(name='Guard Dept A')
+        cls.dept_audit = Department.objects.create(
+            name='Guard Audit Dept', has_org_read_oversight=True,
+        )
+        cls.hod_a = User.objects.create_user(
+            'p2g_hod_a', 'gha@example.com', 'pw',
+            department=cls.dept_a, is_hod=True,
+        )
+        cls.audit_hod = User.objects.create_user(
+            'p2g_audit', 'ga@example.com', 'pw',
+            department=cls.dept_audit, is_hod=True,
+        )
+        rcat, _ = RiskCategory.objects.get_or_create(name='Tech')
+        cls.risk = Risk.objects.create(
+            title='Guard Risk', category=rcat, owner_dept=cls.dept_a,
+        )
+        cls.vendor = Vendor.objects.create(
+            name='Guard Vendor', owner_dept=cls.dept_a,
+        )
+        cls.control = Control.objects.create(
+            code='CTL-G1', name='Guard Control', owner_dept=cls.dept_a,
+        )
+        cls.ticket = Ticket.objects.create(
+            title='Guard Ticket', owner_dept=cls.dept_a, created_by=cls.hod_a,
+        )
+        cls.kri = KRI.objects.create(
+            name='Guard KRI', owner_dept=cls.dept_a,
+            amber_threshold=5, red_threshold=10,
+        )
+        acat, _ = AssetCategory.objects.get_or_create(name='Host')
+        cls.asset = Asset.objects.create(
+            asset_id='GA-01', name='Guard Host', category=acat, owner_dept=cls.dept_a,
+        )
+        cls.vuln = Vulnerability.objects.create(
+            title='Guard CVE', cvss_score=7.5, cvss_severity='high', source='manual',
+        )
+        cls.finding = Finding.objects.create(
+            vulnerability=cls.vuln, asset=cls.asset, owner_dept=cls.dept_a,
+            discovered_date=_dt.date(2026, 11, 20), status='new',
+        )
+
+    def test_org_read_audit_hod_sees_no_dead_end_write_controls(self):
+        self.client.force_login(self.audit_hod)
+
+        risk_resp = self.client.get(reverse('risks:detail', args=[self.risk.pk]))
+        self.assertEqual(risk_resp.status_code, 200)
+        self.assertNotContains(risk_resp, '+ New Treatment')
+        self.assertNotContains(risk_resp, 'Add the first one')
+
+        vendor_resp = self.client.get(reverse('vendors:detail', args=[self.vendor.pk]))
+        self.assertEqual(vendor_resp.status_code, 200)
+        self.assertNotContains(vendor_resp, '+ New Assessment')
+
+        ctrl_resp = self.client.get(reverse('controls:detail', args=[self.control.pk]))
+        self.assertEqual(ctrl_resp.status_code, 200)
+        self.assertNotContains(ctrl_resp, '+ Map to framework')
+
+        board_resp = self.client.get(reverse('controls:lifecycle'))
+        self.assertEqual(board_resp.status_code, 200)
+        self.assertNotContains(board_resp, 'lifecycle_regress')
+
+        ticket_resp = self.client.get(reverse('tickets:detail', args=[self.ticket.pk]))
+        self.assertEqual(ticket_resp.status_code, 200)
+        self.assertNotContains(ticket_resp, 'Add comment')
+        self.assertNotContains(ticket_resp, 'Assign to user')
+        self.assertNotContains(ticket_resp, 'Update status')
+
+        kri_resp = self.client.get(reverse('kris:detail', args=[self.kri.pk]))
+        self.assertEqual(kri_resp.status_code, 200)
+        self.assertNotContains(kri_resp, 'Log the first reading below.')
+
+    def test_owning_dept_sees_write_controls(self):
+        self.client.force_login(self.hod_a)
+        self.assertContains(
+            self.client.get(reverse('risks:detail', args=[self.risk.pk])),
+            '+ New Treatment',
+        )
+        self.assertContains(
+            self.client.get(reverse('vendors:detail', args=[self.vendor.pk])),
+            '+ New Assessment',
+        )
+        self.assertContains(
+            self.client.get(reverse('controls:detail', args=[self.control.pk])),
+            '+ Map to framework',
+        )
+        self.assertContains(
+            self.client.get(reverse('tickets:detail', args=[self.ticket.pk])),
+            'Update status',
+        )
+
+    def test_finding_edit_and_status_workflow(self):
+        self.client.force_login(self.audit_hod)
+        detail = self.client.get(reverse('vulnerabilities:finding_detail', args=[self.finding.pk]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertNotContains(detail, 'Update status')
+        edit_blocked = self.client.get(reverse('vulnerabilities:finding_update', args=[self.finding.pk]))
+        self.assertIn(edit_blocked.status_code, (403, 404))
+        status_blocked = self.client.post(
+            reverse('vulnerabilities:finding_update_status', args=[self.finding.pk]),
+            {'status': 'triaged'},
+        )
+        self.assertEqual(status_blocked.status_code, 403)
+
+        self.client.force_login(self.hod_a)
+        own_detail = self.client.get(reverse('vulnerabilities:finding_detail', args=[self.finding.pk]))
+        self.assertContains(own_detail, 'Update status')
+        edit_get = self.client.get(reverse('vulnerabilities:finding_update', args=[self.finding.pk]))
+        self.assertEqual(edit_get.status_code, 200)
+        edit_post = self.client.post(
+            reverse('vulnerabilities:finding_update', args=[self.finding.pk]),
+            {
+                'port': '8443/tcp',
+                'status': 'in_progress',
+                'sla_due_date': '2026-12-31',
+                'remediation_notes': 'Scheduled patch window',
+            },
+        )
+        self.assertEqual(edit_post.status_code, 302)
+        self.finding.refresh_from_db()
+        self.assertEqual(self.finding.status, 'in_progress')
+        self.assertEqual(self.finding.port, '8443/tcp')
+
+        status_post = self.client.post(
+            reverse('vulnerabilities:finding_update_status', args=[self.finding.pk]),
+            {'status': 'remediated', 'remediation_notes': 'Patched cleanly'},
+        )
+        self.assertEqual(status_post.status_code, 302)
+        self.finding.refresh_from_db()
+        self.assertEqual(self.finding.status, 'remediated')
+        self.assertIsNotNone(self.finding.remediated_date)

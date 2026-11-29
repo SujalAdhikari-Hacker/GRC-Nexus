@@ -93,7 +93,9 @@
         <div class="card mt-3">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <strong>Framework mappings ({{ framework_mappings|length }})</strong>
+                {% if control|can_change:user %}
                 <a href="{% url 'controls:mapping_create' control.pk %}" class="btn btn-sm btn-primary">+ Map to framework</a>
+                {% endif %}
             </div>
             <div class="table-responsive">
                 <table class="table mb-0 align-middle">

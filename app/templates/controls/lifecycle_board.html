@@ -1,4 +1,5 @@
 ﻿{% extends "base.html" %}
+{% load permissions_tags %}
 {% block title %}Control Lifecycle{% endblock %}
 {% block breadcrumb %}
 <nav aria-label="breadcrumb">
@@ -94,6 +95,7 @@
 
                     <div class="d-flex justify-content-between align-items-center">
                         <small class="text-muted" style="font-size:10.5px;">{{ c.owner_dept.name|truncatechars:14 }}</small>
+                        {% if c|can_change:user %}
                         <div class="btn-group btn-group-sm">
                             <form class="m-0" method="post" action="{% url 'controls:lifecycle_regress' c.pk %}">
                                 {% csrf_token %}
@@ -108,6 +110,7 @@
                                 </button>
                             </form>
                         </div>
+                        {% endif %}
                     </div>
                 </div>
             {% empty %}

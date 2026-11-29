@@ -205,7 +205,9 @@
         <div class="card mt-3">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <strong>Assessment history ({{ assessments|length }})</strong>
+                {% if vendor|can_change:user %}
                 <a href="{% url 'vendors:assessment_create_for_vendor' vendor.pk %}" class="btn btn-sm btn-primary">+ New Assessment</a>
+                {% endif %}
             </div>
             <div class="table-responsive">
                 <table class="table mb-0 align-middle">
