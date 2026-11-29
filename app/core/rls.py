@@ -30,10 +30,16 @@ from django.db import connection as default_connection
 
 from .permissions import SHAREABLE_MODELS
 
-# Tables that must never be filtered by department RLS.
+# Tables that must never be filtered by tenant/department RLS.
 EXCLUDED_TABLES = {
     'core_user',
     'core_historicaluser',
+    'organizations',
+    'core_historicalorganization',
+    'organization_members',
+    'core_historicalorganizationmember',
+    'core_department',
+    'core_historicaldepartment',
     'policies_policy_applies_to_departments',
 }
 
@@ -67,7 +73,7 @@ def _columns(cursor):
         WHERE table_schema = 'public'
           AND column_name IN (
               'owner_dept_id', 'department_id', 'recipient_id', 'is_shared',
-              'user_id'
+              'user_id', 'organization_id'
           )
         """
     )
@@ -88,17 +94,8 @@ def _base_tables(cursor):
     return {row[0] for row in cursor.fetchall()}
 
 
-def _expression(table, columns):
+def _dept_expression(table, columns, bypass, dept, user):
     label = _model_label(table)
-    bypass = "current_setting('app.bypass_rls', true) = 'on'"
-    dept = "nullif(current_setting('app.department_id', true), '')::bigint"
-    user = "nullif(current_setting('app.user_id', true), '')::bigint"
-
-    # TOTP secrets and hashed backup codes are per-user data and must never be
-    # visible to another ordinary account, even through a missed ORM filter.
-    if table == 'core_usermfa' and 'user_id' in columns:
-        return f'{bypass} OR user_id = {user}'
-
     if 'owner_dept_id' in columns:
         parts = [bypass, f'owner_dept_id = {dept}']
         if 'is_shared' in columns:
@@ -108,9 +105,6 @@ def _expression(table, columns):
         if label in SHAREABLE_LABELS:
             parts.append(f"grc_can_access('{label}', id)")
         if table == 'policies_policy':
-            # A policy is readable by the departments it applies to, and a
-            # policy with no audience rows is organisation-wide. This mirrors
-            # PolicyDetailView without granting write access.
             parts.append(
                 'NOT EXISTS ('
                 'SELECT 1 FROM policies_policy_applies_to_departments p '
@@ -126,12 +120,33 @@ def _expression(table, columns):
 
     if 'department_id' in columns:
         parts = [bypass, f'department_id = {dept}']
-        # Risk appetite rows with a NULL department are organisation-wide.
         if label == 'risks.riskappetite':
             parts.append('department_id IS NULL')
         return ' OR '.join(parts)
 
     return None
+
+
+def _expression(table, columns):
+    bypass = "current_setting('app.bypass_rls', true) = 'on'"
+    dept = "nullif(current_setting('app.department_id', true), '')::bigint"
+    user = "nullif(current_setting('app.user_id', true), '')::bigint"
+    org = "nullif(current_setting('app.organization_id', true), '')::bigint"
+
+    # TOTP secrets and hashed backup codes are per-user data and must never be
+    # visible to another ordinary account, even through a missed ORM filter.
+    if table == 'core_usermfa' and 'user_id' in columns:
+        return f'{bypass} OR user_id = {user}'
+
+    if 'organization_id' in columns:
+        tenant_guard = f"grc_can_access_org(organization_id)"
+        legacy_clause = _dept_expression(table, columns, bypass, dept, user)
+        if legacy_clause:
+            legacy_guard = f'(organization_id IS NULL AND {org} IS NULL AND ({legacy_clause}))'
+            return f'{bypass} OR {tenant_guard} OR {legacy_guard}'
+        return f'{bypass} OR {tenant_guard}'
+
+    return _dept_expression(table, columns, bypass, dept, user)
 
 
 def build_statements(connection=None):
@@ -177,6 +192,50 @@ def build_statements(connection=None):
         """
     )
 
+    statements.append(
+        """
+        CREATE OR REPLACE FUNCTION grc_can_access_org(p_org_id bigint)
+        RETURNS boolean
+        LANGUAGE sql
+        STABLE
+        AS $$
+            SELECT p_org_id IS NOT NULL AND (
+                (
+                    nullif(current_setting('app.organization_id', true), '') IS NOT NULL
+                    AND p_org_id = nullif(current_setting('app.organization_id', true), '')::bigint
+                    AND (
+                        current_setting('app.bypass_rls', true) = 'on'
+                        OR EXISTS (
+                            SELECT 1 FROM organization_members om
+                            WHERE om.user_id = nullif(current_setting('app.user_id', true), '')::bigint
+                              AND om.organization_id = p_org_id
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM organizations o
+                            WHERE o.id = p_org_id
+                              AND o.created_by_auditor_id = nullif(current_setting('app.user_id', true), '')::bigint
+                        )
+                    )
+                ) OR (
+                    nullif(current_setting('app.organization_id', true), '') IS NULL
+                    AND (
+                        EXISTS (
+                            SELECT 1 FROM organization_members om
+                            WHERE om.user_id = nullif(current_setting('app.user_id', true), '')::bigint
+                              AND om.organization_id = p_org_id
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM organizations o
+                            WHERE o.id = p_org_id
+                              AND o.created_by_auditor_id = nullif(current_setting('app.user_id', true), '')::bigint
+                        )
+                    )
+                )
+            );
+        $$
+        """
+    )
+
     for table in sorted(tables):
         if table in EXCLUDED_TABLES:
             continue
@@ -195,9 +254,17 @@ def build_statements(connection=None):
             ),
         ])
         if table not in OVERSIGHT_EXCLUDED_TABLES:
+            if 'organization_id' in table_columns:
+                oversight_expr = (
+                    "current_setting('app.org_read', true) = 'on' AND ("
+                    "(organization_id IS NULL AND nullif(current_setting('app.organization_id', true), '') IS NULL) "
+                    "OR grc_can_access_org(organization_id))"
+                )
+            else:
+                oversight_expr = "current_setting('app.org_read', true) = 'on'"
             statements.append(
                 f'CREATE POLICY {OVERSIGHT_POLICY_NAME} ON "{table}" FOR SELECT '
-                f"USING (current_setting('app.org_read', true) = 'on')"
+                f'USING ({oversight_expr})'
             )
     if 'core_auditlog' in tables:
         statements.extend([
@@ -260,3 +327,4 @@ def remove_rls(apps=None, schema_editor=None, connection=None):
             cursor.execute('ALTER TABLE "core_auditlog" NO FORCE ROW LEVEL SECURITY')
             cursor.execute('ALTER TABLE "core_auditlog" DISABLE ROW LEVEL SECURITY')
         cursor.execute('DROP FUNCTION IF EXISTS grc_can_access(text, bigint)')
+        cursor.execute('DROP FUNCTION IF EXISTS grc_can_access_org(bigint)')

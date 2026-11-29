@@ -11,10 +11,13 @@ def pending_actions(request):
 
     from core.pending_actions import all_pending
 
-    dept = None if user.is_superuser else user.department
-    is_super = user.is_superuser
-
-    p = all_pending(dept=dept, is_super=is_super)
+    org = getattr(request, 'organization', None)
+    if org is not None:
+        p = all_pending(dept=None, is_super=True)
+    else:
+        dept = None if (user.is_superuser or getattr(user, 'is_auditor', False)) else user.department
+        is_super = user.is_superuser or getattr(user, 'is_auditor', False)
+        p = all_pending(dept=dept, is_super=is_super)
 
     result = {
         'pending_assets':   p['assets'],
@@ -83,12 +86,25 @@ def _notification_snapshot(request):
         from core.notification_registry import refresh_notifications_throttled
         from core.notifications import Notification
 
+        org = getattr(request, 'organization', None)
+        if org is None and not user.is_superuser:
+            from core.tenancy import get_default_organization_for_user
+            org = get_default_organization_for_user(user)
+
         refresh_notifications_throttled(
-            dept=user.department, is_super=user.is_superuser,
+            dept=None if org is not None else user.department,
+            is_super=bool(user.is_superuser or org is not None),
         )
 
         base = Notification.objects.filter(is_cleared=False)
-        if not user.is_superuser:
+        if org is not None:
+            from django.db.models import Q
+            if user.is_superuser or getattr(user, 'is_auditor', False):
+                base = base.filter(organization=org)
+            else:
+                cond = Q(recipient=user) | Q(organization=org)
+                base = base.filter(cond)
+        elif not user.is_superuser:
             from django.db.models import Q
             cond = Q(recipient=user)
             if user.department_id:
@@ -201,3 +217,23 @@ def user_preference_context(request):
         }
     except Exception:
         return empty
+
+
+def tenant_context(request):
+    """Expose active client organization and 4-tier RBAC flags to every template."""
+    user = getattr(request, 'user', None)
+    is_auth = user is not None and getattr(user, 'is_authenticated', False)
+    return {
+        'active_organization': getattr(request, 'organization', None),
+        'accessible_organizations': getattr(request, 'accessible_organizations', []),
+        'can_switch_organizations': bool(
+            is_auth and getattr(user, 'can_switch_organizations', False)
+        ),
+        'is_superadmin': bool(is_auth and getattr(user, 'is_superadmin', False)),
+        'is_lead_auditor': bool(is_auth and getattr(user, 'is_lead_auditor', False)),
+        'is_audit_assistant': bool(is_auth and getattr(user, 'is_audit_assistant', False)),
+        'is_compliance_officer': bool(
+            is_auth and getattr(user, 'is_compliance_officer', False)
+        ),
+        'can_final_approve': bool(is_auth and getattr(user, 'can_final_approve', False)),
+    }

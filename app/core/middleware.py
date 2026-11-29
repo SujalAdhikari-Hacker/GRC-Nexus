@@ -39,42 +39,139 @@ class UserTimezoneMiddleware:
         return self.get_response(request)
 
 
+class TenantMiddleware:
+    """Resolve and enforce the active client Organization for every request.
+
+    * ``COMPLIANCE_OFFICER`` is strictly locked to their single assigned org.
+    * ``LEAD_AUDITOR`` and ``AUDIT_ASSISTANT`` may switch between orgs they own
+      or belong to via ``session['active_organization_id']``.
+    * ``SUPERADMIN`` may inspect any org (or stay in Global Mode when unset).
+    * Any request supplying ``X-Organization-ID`` or ``?org=<id>`` outside the
+      user's authorised organizations is rejected immediately with HTTP 403.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from .tenancy import (
+            get_accessible_organizations,
+            get_default_organization_for_user,
+            reset_current_organization,
+            set_current_organization,
+            user_can_access_organization,
+        )
+
+        request.organization = None
+        request.accessible_organizations = []
+
+        if request.path.startswith('/static/'):
+            return self.get_response(request)
+
+        user = getattr(request, 'user', None)
+        if user is not None and getattr(user, 'is_authenticated', False):
+            accessible = list(get_accessible_organizations(user))
+            request.accessible_organizations = accessible
+
+            # Explicit tenant override via header or querystring must be authorised.
+            raw_override = (
+                request.headers.get('X-Organization-ID')
+                or request.GET.get('org')
+                or ''
+            ).strip()
+            override_org = None
+            if raw_override:
+                if not user_can_access_organization(user, raw_override):
+                    return render(
+                        request,
+                        '403.html',
+                        {
+                            'request_path': request.path,
+                            'message': 'You are not authorised to access this client organization.',
+                        },
+                        status=403,
+                    )
+                if getattr(user, 'is_compliance_officer', False):
+                    locked = get_default_organization_for_user(user)
+                    if locked is not None and str(locked.pk) != raw_override:
+                        return render(
+                            request,
+                            '403.html',
+                            {
+                                'request_path': request.path,
+                                'message': 'Compliance Officers cannot switch client organizations.',
+                            },
+                            status=403,
+                        )
+                from .models import Organization
+                override_org = Organization.objects.filter(pk=int(raw_override)).first()
+
+            if getattr(user, 'is_compliance_officer', False):
+                request.organization = get_default_organization_for_user(user)
+            elif override_org is not None and request.headers.get('X-Organization-ID'):
+                request.organization = override_org
+            else:
+                sess_org_id = request.session.get('active_organization_id')
+                if sess_org_id is not None:
+                    active = next((o for o in accessible if o.pk == sess_org_id), None)
+                    if active is None and getattr(user, 'is_superadmin', False):
+                        from .models import Organization
+                        active = Organization.objects.filter(pk=sess_org_id).first()
+                    if active is not None:
+                        request.organization = active
+                    else:
+                        request.session.pop('active_organization_id', None)
+
+        token = set_current_organization(request.organization)
+        try:
+            return self.get_response(request)
+        finally:
+            reset_current_organization(token)
+
+
 class RLSMiddleware:
     """Set the PostgreSQL row-level-security context for each request.
 
     Django connections start with ``app.bypass_rls = 'on'`` (configured in
     ``DATABASES['default']['OPTIONS']``) so management commands and migrations
     are not constrained. Ordinary requests - including anonymous ones - switch
-    it off; authenticated requests also supply their department/user. Superusers
-    keep the bypass. The values are reset in ``finally`` so a reused connection
-    cannot inherit them.
+    it off; authenticated requests also supply their department/user/organization.
+    Superusers keep the bypass. The values are reset in ``finally`` so a reused
+    connection cannot inherit them.
     """
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     @staticmethod
-    def _set_context(bypass, department_id, user_id, org_read='off'):
+    def _set_context(bypass, department_id, user_id, org_read='off', organization_id=''):
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 SELECT set_config('app.bypass_rls', %s, false),
                        set_config('app.department_id', %s, false),
                        set_config('app.user_id', %s, false),
-                       set_config('app.org_read', %s, false)
+                       set_config('app.org_read', %s, false),
+                       set_config('app.organization_id', %s, false)
                 """,
-                [bypass, department_id, user_id, org_read],
+                [bypass, department_id, user_id, org_read, organization_id],
             )
 
     @staticmethod
-    def _context_for_user(user):
+    def _context_for_user(user, request=None):
+        org = getattr(request, 'organization', None) if request is not None else None
+        if org is None and user is not None and getattr(user, 'is_authenticated', False):
+            from .tenancy import get_current_organization, get_default_organization_for_user
+            org = get_current_organization() or get_default_organization_for_user(user)
+        org_id = str(org.pk) if getattr(org, 'pk', None) else ''
+
         if user is not None and user.is_authenticated and user.is_superuser:
-            return 'on', '', '', 'on'
+            return 'on', '', '', 'on', org_id
         if user is not None and user.is_authenticated:
             dept = getattr(user, 'department', None)
             org_read = 'on' if (dept and getattr(dept, 'has_org_read_oversight', False)) else 'off'
-            return 'off', str(user.department_id or ''), str(user.pk), org_read
-        return 'off', '', '', 'off'
+            return 'off', str(user.department_id or ''), str(user.pk), org_read, org_id
+        return 'off', '', '', 'off', ''
 
     @classmethod
     def activate_for_user(cls, user):
@@ -88,15 +185,11 @@ class RLSMiddleware:
             return self.get_response(request)
 
         user = getattr(request, 'user', None)
-        # Fail closed for anonymous traffic as well: a missed login check must
-        # not expose department-owned rows just because there is no user
-        # context. Authentication itself queries only the excluded
-        # ``core_user`` table.
-        self._set_context(*self._context_for_user(user))
+        self._set_context(*self._context_for_user(user, request=request))
         try:
             return self.get_response(request)
         finally:
-            self._set_context('on', '', '', 'off')
+            self._set_context('on', '', '', 'off', '')
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +318,7 @@ class AuditContextMiddleware:
         user = getattr(request, 'user', None)
         token = set_audit_context({
             'actor': user if getattr(user, 'is_authenticated', False) else None,
+            'organization': getattr(request, 'organization', None),
             'http_method': (getattr(request, 'method', '') or '')[:16],
             'path': path,
             'ip_address': (client_ip(request) or '')[:64],

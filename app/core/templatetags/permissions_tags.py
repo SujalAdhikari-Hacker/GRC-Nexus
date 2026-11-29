@@ -76,12 +76,30 @@ def can_change(obj, user):
 
 @register.filter
 def can_delete(obj, user):
-    """True when ``user`` is a HOD/superuser who may delete ``obj``."""
+    """True when ``user`` may delete ``obj`` (Superadmin / Lead Auditor / legacy HOD)."""
     if not getattr(user, 'is_authenticated', False):
         return False
-    if not (user.is_superuser or user.is_hod):
+    if getattr(user, 'is_audit_assistant', False):
+        return False
+    if not (
+        getattr(user, 'is_superadmin', False)
+        or getattr(user, 'is_lead_auditor', False)
+        or getattr(user, 'is_hod', False)
+    ):
         return False
     return can_change(obj, user)
+
+
+@register.filter
+def can_final_approve(user, obj=None):
+    """True when ``user`` holds final sign-off/approval authority."""
+    if not getattr(user, 'is_authenticated', False):
+        return False
+    if not getattr(user, 'can_final_approve', False):
+        return False
+    if obj is not None:
+        return can_change(obj, user)
+    return True
 
 
 def _resolve_access(obj, user, check):
@@ -92,6 +110,8 @@ def _resolve_access(obj, user, check):
     for field in ('owner_dept', 'department'):
         if hasattr(obj, f'{field}_id'):
             return check(user, obj, field=field)
+    if hasattr(obj, 'organization_id'):
+        return check(user, obj)
     for attr in (
         'audit', 'risk', 'control', 'vendor', 'policy', 'asset',
         'evidence', 'assessment', 'finding', 'kri', 'ticket',

@@ -64,30 +64,111 @@ def _granted_pks(model, user):
 
 _OVERSIGHT_EXCLUDED_MODELS = {'core.usermfa', 'core.notification'}
 
+_COMPLIANCE_OFFICER_READONLY_MODELS = frozenset({
+    'audits.audit',
+    'audits.evidencescore',
+    'audits.controltest',
+    'audits.auditfinding',
+    'risks.riskappetite',
+    'frameworks.framework',
+    'frameworks.frameworkcontrol',
+    'frameworks.complianceassessment',
+    'frameworks.complianceassessmentitem',
+})
+
+_AUDIT_ASSISTANT_READONLY_MODELS = frozenset({
+    'core.organization',
+    'core.organizationmember',
+    'frameworks.framework',
+    'frameworks.frameworkcontrol',
+})
+
+
+def _org_lookup(model):
+    """Return the ORM filter path to ``Organization`` for ``model``, or None."""
+    if model is None:
+        return None
+    if model.__name__ == 'Organization':
+        return 'pk'
+    if hasattr(model, 'organization_id'):
+        return 'organization'
+    for rel in (
+        'control', 'evidence', 'risk', 'vendor', 'assessment',
+        'finding', 'policy', 'audit', 'kri', 'ticket', 'incident',
+    ):
+        if hasattr(model, f'{rel}_id'):
+            return f'{rel}__organization'
+    return None
+
+
+def _active_org_for_user(user, organization=None):
+    from .tenancy import get_current_organization, get_default_organization_for_user
+
+    if organization is not None:
+        return organization
+    org = get_current_organization()
+    if org is not None:
+        return org
+    if getattr(user, 'is_compliance_officer', False):
+        return get_default_organization_for_user(user)
+    return None
+
+
+def _is_tenant_compliance_officer(user):
+    if not getattr(user, 'is_compliance_officer', False):
+        return False
+    from .tenancy import get_current_organization, get_default_organization_for_user
+    return bool(
+        get_current_organization() is not None
+        or get_default_organization_for_user(user) is not None
+    )
+
 
 def user_has_org_read(user):
     """True when ``user`` has org-wide read-only oversight (superusers or Audit/Compliance)."""
     if not getattr(user, 'is_authenticated', False):
         return False
-    if user.is_superuser:
+    if getattr(user, 'is_superadmin', False):
         return True
     dept = getattr(user, 'department', None)
     return bool(dept and getattr(dept, 'has_org_read_oversight', False))
 
 
-def scope_queryset(queryset, user, field='owner_dept'):
-    """Return ``queryset`` limited to the rows ``user`` is allowed to see.
+def scope_queryset(queryset, user, field='owner_dept', organization=None):
+    """Return ``queryset`` limited to the tenant/department rows ``user`` may see."""
+    from .tenancy import get_accessible_organizations, user_can_access_organization
 
-    Visibility is the union of: the user's own department, any record flagged
-    ``is_shared`` (where the model supports it), and any record explicitly
-    granted to the user or one of their groups via django-guardian.
-    """
     if not getattr(user, 'is_authenticated', False):
         return queryset.none()
-    if user.is_superuser:
-        return queryset
 
     model = getattr(queryset, 'model', None)
+    org = _active_org_for_user(user, organization=organization)
+    org_path = _org_lookup(model)
+
+    if getattr(user, 'is_superadmin', False):
+        if org is not None and org_path:
+            return queryset.filter(**{org_path: org})
+        return queryset
+
+    if getattr(user, 'is_auditor', False):
+        if not org_path:
+            return queryset
+        if org is not None:
+            if not user_can_access_organization(user, org):
+                return queryset.none()
+            return queryset.filter(**{org_path: org})
+        acc_ids = list(get_accessible_organizations(user).values_list('pk', flat=True))
+        if not acc_ids:
+            return queryset.none()
+        return queryset.filter(**{f'{org_path}__in': acc_ids})
+
+    # Compliance Officer bound to an active/locked client organization
+    if org is not None and org_path:
+        if not user_can_access_organization(user, org):
+            return queryset.none()
+        return queryset.filter(**{org_path: org})
+
+    # Legacy single-organization department scoping (when no Organization context exists)
     if (
         user_has_org_read(user)
         and (model is None or model._meta.label_lower not in _OVERSIGHT_EXCLUDED_MODELS)
@@ -109,18 +190,45 @@ def scope_queryset(queryset, user, field='owner_dept'):
     return queryset.filter(condition)
 
 
-def writable_queryset(queryset, user, field='owner_dept'):
-    """Narrow ``queryset`` to rows ``user`` may *change*.
+def writable_queryset(queryset, user, field='owner_dept', organization=None):
+    """Narrow ``queryset`` to rows ``user`` may *change*."""
+    from .tenancy import get_accessible_organizations, user_can_access_organization
 
-    Unlike :func:`scope_queryset`, this excludes read-only shares and the
-    org-wide ``is_shared`` flag: those widen *visibility*, not authority.
-    Keep in sync with :func:`user_can_change`.
-    """
     if not getattr(user, 'is_authenticated', False):
         return queryset.none()
-    if user.is_superuser:
-        return queryset
+
     model = getattr(queryset, 'model', None)
+    label_lower = model._meta.label_lower if model is not None else ''
+    org = _active_org_for_user(user, organization=organization)
+    org_path = _org_lookup(model)
+
+    if getattr(user, 'is_superadmin', False):
+        if org is not None and org_path:
+            return queryset.filter(**{org_path: org})
+        return queryset
+
+    if getattr(user, 'is_audit_assistant', False) and label_lower in _AUDIT_ASSISTANT_READONLY_MODELS:
+        return queryset.none()
+
+    if _is_tenant_compliance_officer(user) and label_lower in _COMPLIANCE_OFFICER_READONLY_MODELS:
+        return queryset.none()
+
+    if getattr(user, 'is_auditor', False):
+        if not org_path:
+            return queryset
+        if org is not None:
+            if not user_can_access_organization(user, org):
+                return queryset.none()
+            return queryset.filter(**{org_path: org})
+        acc_ids = list(get_accessible_organizations(user).values_list('pk', flat=True))
+        if not acc_ids:
+            return queryset.none()
+        return queryset.filter(**{f'{org_path}__in': acc_ids})
+
+    if org is not None and org_path:
+        if not user_can_access_organization(user, org):
+            return queryset.none()
+        return queryset.filter(**{org_path: org})
 
     condition = Q()
     if getattr(user, 'department_id', None):
@@ -143,10 +251,25 @@ def writable_queryset(queryset, user, field='owner_dept'):
 
 def user_can_access(user, obj, field='owner_dept'):
     """Object-level counterpart to :func:`scope_queryset` (read access)."""
+    from .tenancy import resolve_object_organization, user_can_access_organization
+
     if not getattr(user, 'is_authenticated', False):
         return False
-    if user.is_superuser:
+    if getattr(user, 'is_superadmin', False):
         return True
+
+    obj_org = resolve_object_organization(obj)
+    if getattr(user, 'is_auditor', False):
+        if obj_org is None:
+            return False
+        active_org = _active_org_for_user(user)
+        if active_org is not None and active_org.pk != obj_org.pk:
+            return False
+        return user_can_access_organization(user, obj_org)
+
+    if obj_org is not None:
+        return user_can_access_organization(user, obj_org)
+
     if (
         user_has_org_read(user)
         and obj._meta.label_lower not in _OVERSIGHT_EXCLUDED_MODELS
@@ -164,23 +287,32 @@ def user_can_access(user, obj, field='owner_dept'):
 
 
 def user_can_change(user, obj, field='owner_dept'):
-    """Object-level **write** counterpart to :func:`user_can_access`.
+    """Object-level **write** counterpart to :func:`user_can_access`."""
+    from .tenancy import resolve_object_organization, user_can_access_organization
 
-    Writing requires membership of the record's own department, or an explicit
-    ``change`` object grant. Two things deliberately do **not** grant write:
-
-    * a read-only (``view``) share — "share for visibility" must never silently
-      hand over edit rights; and
-    * the org-wide ``is_shared`` read flag, which exists so a shared control can
-      be *seen* across departments, not edited by them.
-
-    Global model permissions are ignored: this answers "may *this user* change
-    *this object*?", and department membership already covers the normal case.
-    """
     if not getattr(user, 'is_authenticated', False):
         return False
-    if user.is_superuser:
+    if getattr(user, 'is_superadmin', False):
         return True
+
+    label_lower = obj._meta.label_lower
+    if getattr(user, 'is_audit_assistant', False) and label_lower in _AUDIT_ASSISTANT_READONLY_MODELS:
+        return False
+    if _is_tenant_compliance_officer(user) and label_lower in _COMPLIANCE_OFFICER_READONLY_MODELS:
+        return False
+
+    obj_org = resolve_object_organization(obj)
+    if getattr(user, 'is_auditor', False):
+        if obj_org is None:
+            return False
+        active_org = _active_org_for_user(user)
+        if active_org is not None and active_org.pk != obj_org.pk:
+            return False
+        return user_can_access_organization(user, obj_org)
+
+    if obj_org is not None:
+        return user_can_access_organization(user, obj_org)
+
     obj_dept_id = getattr(obj, f'{field}_id', None)
     if user.department_id and obj_dept_id == user.department_id:
         return True
@@ -191,8 +323,10 @@ def user_can_change(user, obj, field='owner_dept'):
 
 
 def exclude_anonymous_user_from_form(form, user=None):
-    """Strip AnonymousUser and scope User/Department/dept-owned pickers for non-superusers."""
-    from .models import Department, User, real_users
+    """Strip AnonymousUser and scope User/Department/org-owned pickers."""
+    from .models import Department, OrganizationMember, User, real_users
+
+    active_org = _active_org_for_user(user) if (user is not None and getattr(user, 'is_authenticated', False)) else None
 
     for name, field in form.fields.items():
         if not (isinstance(field, forms.ModelChoiceField) and field.queryset is not None):
@@ -213,11 +347,25 @@ def exclude_anonymous_user_from_form(form, user=None):
         if model is User:
             qs = real_users(field.queryset)
             if name in ('approved_by', 'approver'):
-                approver_q = Q(is_hod=True) | Q(is_superuser=True)
+                approver_q = (
+                    Q(is_hod=True)
+                    | Q(is_superuser=True)
+                    | Q(role__in=(User.ROLE_SUPERADMIN, User.ROLE_LEAD_AUDITOR))
+                )
                 if current_pks:
                     approver_q |= Q(pk__in=current_pks)
                 qs = qs.filter(approver_q)
-            if (
+            if active_org is not None:
+                member_ids = list(
+                    OrganizationMember.objects.filter(organization=active_org).values_list('user_id', flat=True)
+                )
+                if active_org.created_by_auditor_id:
+                    member_ids.append(active_org.created_by_auditor_id)
+                org_q = Q(pk__in=member_ids)
+                if current_pks:
+                    org_q |= Q(pk__in=current_pks)
+                qs = qs.filter(org_q)
+            elif (
                 user is not None
                 and getattr(user, 'is_authenticated', False)
                 and not user.is_superuser
@@ -231,33 +379,37 @@ def exclude_anonymous_user_from_form(form, user=None):
                     dept_q |= Q(pk__in=current_pks)
                 qs = qs.filter(dept_q)
             field.queryset = qs
-        elif (
-            model is Department
-            and user is not None
-            and getattr(user, 'is_authenticated', False)
-            and not user.is_superuser
-        ):
-            dept_q = (
-                Q(pk=user.department_id)
-                if getattr(user, 'department_id', None)
-                else Q(pk__in=[])
-            )
-            if current_pks:
-                dept_q |= Q(pk__in=current_pks)
-            field.queryset = field.queryset.filter(dept_q)
-            if name in ('owner_dept', 'department') and not is_m2m:
+        elif model is Department and user is not None and getattr(user, 'is_authenticated', False):
+            if active_org is not None:
+                dept_q = Q(organization=active_org)
                 if current_pks:
-                    field.disabled = True
-                elif getattr(user, 'department_id', None):
-                    field.initial = user.department_id
-                    field.disabled = True
+                    dept_q |= Q(pk__in=current_pks)
+                field.queryset = field.queryset.filter(dept_q)
+                if name in ('owner_dept', 'department') and not is_m2m and not current_pks:
+                    default_dept = active_org.get_default_department()
+                    field.initial = default_dept.pk
+            elif not user.is_superuser:
+                dept_q = (
+                    Q(pk=user.department_id)
+                    if getattr(user, 'department_id', None)
+                    else Q(pk__in=[])
+                )
+                if current_pks:
+                    dept_q |= Q(pk__in=current_pks)
+                field.queryset = field.queryset.filter(dept_q)
+                if name in ('owner_dept', 'department') and not is_m2m:
+                    if current_pks:
+                        field.disabled = True
+                    elif getattr(user, 'department_id', None):
+                        field.initial = user.department_id
+                        field.disabled = True
         elif (
-            hasattr(model, 'owner_dept')
+            (hasattr(model, 'owner_dept') or hasattr(model, 'organization'))
             and user is not None
             and getattr(user, 'is_authenticated', False)
-            and not user.is_superuser
+            and (active_org is not None or not user.is_superuser)
         ):
-            scoped = scope_queryset(field.queryset, user)
+            scoped = scope_queryset(field.queryset, user, organization=active_org)
             if current_pks:
                 scoped = (scoped | field.queryset.filter(pk__in=current_pks)).distinct()
             field.queryset = scoped
@@ -321,33 +473,49 @@ class ChangeScopedMixin(DepartmentScopedMixin):
 
 
 class HODOrSuperuserMixin(LoginRequiredMixin, UserPassesTestMixin):
-    """Only department heads and superusers."""
+    """Department heads, Lead Auditors, and Superadmins."""
 
     def test_func(self):
         user = self.request.user
-        return user.is_authenticated and (user.is_superuser or user.is_hod)
+        return user.is_authenticated and (
+            getattr(user, 'is_superadmin', False)
+            or getattr(user, 'is_lead_auditor', False)
+            or user.is_hod
+        )
+
+
+class LeadAuditorOrSuperadminMixin(LoginRequiredMixin, UserPassesTestMixin):
+    """External Lead Auditors and Platform Superadmins only."""
+
+    def test_func(self):
+        user = self.request.user
+        return user.is_authenticated and (
+            getattr(user, 'is_superadmin', False)
+            or getattr(user, 'is_lead_auditor', False)
+        )
+
+
+class AuditorOrSuperadminMixin(LoginRequiredMixin, UserPassesTestMixin):
+    """Lead Auditors, Audit Assistants, and Superadmins (blocks Compliance Officers)."""
+
+    def test_func(self):
+        user = self.request.user
+        return user.is_authenticated and (
+            getattr(user, 'is_superadmin', False)
+            or getattr(user, 'is_auditor', False)
+        )
+
+
+class FinalApprovalMixin(LoginRequiredMixin, UserPassesTestMixin):
+    """Only Lead Auditors and Superadmins can execute final audit/evidence sign-off."""
+
+    def test_func(self):
+        user = self.request.user
+        return user.is_authenticated and getattr(user, 'can_final_approve', False)
 
 
 class DepartmentPinnedMixin:
-    """Keep a record's owning department under the server's control.
-
-    On **create**, a non-superuser's record is pinned to their own department,
-    so a crafted form cannot write into another team's data.
-
-    On **update**, the department recorded in the database is restored, so an
-    edit can never *re-parent* a record. A field that let a user move a record
-    (and therefore hide it from its real owners) is a data-integrity bug, not a
-    feature.
-
-    The original value is snapshotted in ``get_object`` — *before* form
-    validation — because ``form.instance`` **is** ``self.object`` on an
-    ``UpdateView``, so by ``form_valid`` time it already holds the tampered
-    value.
-
-    Handles both the usual ``owner_dept`` field and the ``department`` field
-    used by e.g. risk appetites. Place this *before* other view mixins in the
-    MRO so its ``form_valid`` runs.
-    """
+    """Keep a record's owning organization & department under the server's control."""
 
     dept_fields = ('owner_dept', 'department')
 
@@ -361,24 +529,43 @@ class DepartmentPinnedMixin:
         field = next((f for f in self.dept_fields if hasattr(obj, f'{f}_id')), None)
         self._pinned_field = field
         self._pinned_original_id = getattr(obj, f'{field}_id') if field else None
+        self._pinned_org_id = getattr(obj, 'organization_id', None)
         return obj
 
     def form_valid(self, form):
         user = self.request.user
-        if not getattr(user, 'is_superuser', False):
+        active_org = _active_org_for_user(user)
+        if not getattr(user, 'is_superadmin', False):
             field = getattr(self, '_pinned_field', None)
             if field is not None:
-                # Update: restore the department that was in the database.
-                setattr(form.instance, f'{field}_id', self._pinned_original_id)
+                if active_org is None:
+                    setattr(form.instance, f'{field}_id', self._pinned_original_id)
+                if hasattr(form.instance, 'organization_id') and self._pinned_org_id:
+                    form.instance.organization_id = self._pinned_org_id
             else:
-                # Create: pin to the creator's own department.
                 instance = form.instance
+                if hasattr(instance, 'organization_id') and active_org is not None:
+                    instance.organization = active_org
                 field = next(
                     (f for f in self.dept_fields if hasattr(instance, f'{f}_id')),
                     None,
                 )
                 if field is not None:
-                    setattr(instance, field, user.department)
+                    if active_org is not None:
+                        current_dept = getattr(instance, field, None)
+                        if current_dept is None or getattr(current_dept, 'organization_id', None) != active_org.pk:
+                            setattr(instance, field, active_org.get_default_department())
+                    else:
+                        setattr(instance, field, user.department)
+        elif active_org is not None and hasattr(form.instance, 'organization_id'):
+            if not getattr(form.instance, 'organization_id', None):
+                form.instance.organization = active_org
+            field = next(
+                (f for f in self.dept_fields if hasattr(form.instance, f'{f}_id')),
+                None,
+            )
+            if field is not None and not getattr(form.instance, f'{field}_id', None):
+                setattr(form.instance, field, active_org.get_default_department())
         return super().form_valid(form)
 
 
@@ -388,10 +575,15 @@ DepartmentCreateMixin = DepartmentPinnedMixin
 
 
 class SuperuserOnlyMixin(LoginRequiredMixin, UserPassesTestMixin):
-    """Only superusers."""
+    """Only superadmins."""
 
     def test_func(self):
-        return self.request.user.is_authenticated and self.request.user.is_superuser
+        return self.request.user.is_authenticated and getattr(
+            self.request.user, 'is_superadmin', False
+        )
+
+
+SuperadminOnlyMixin = SuperuserOnlyMixin
 
 
 class CsvExportMixin:

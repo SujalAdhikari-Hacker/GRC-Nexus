@@ -40,16 +40,10 @@ def _candidate_querysets(user):
         yield EvidenceItem.objects.all(), 'attachment'
         return
 
-    dept_id = getattr(user, 'department_id', None)
-    if not dept_id:
-        return
-
     from .mixins import scope_queryset
 
     yield scope_queryset(Policy.objects.all(), user), 'document'
-    yield ControlEvidence.objects.filter(
-        Q(control__owner_dept_id=dept_id) | Q(control__is_shared=True)
-    ), 'file'
+    yield scope_queryset(ControlEvidence.objects.all(), user, field='control__owner_dept'), 'file'
     yield scope_queryset(EvidenceItem.objects.all(), user), 'attachment'
 
 

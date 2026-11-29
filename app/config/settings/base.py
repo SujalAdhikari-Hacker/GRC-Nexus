@@ -100,6 +100,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     # Enforce role-based idle (15m superadmin / 30m user) and 8h absolute timeouts.
     'core.middleware.SessionTimeoutMiddleware',
+    # Bind the active client organization context before RLS and view queries run.
+    'core.middleware.TenantMiddleware',
     # Set the PostgreSQL RLS context before any view query runs.
     'core.middleware.RLSMiddleware',
     'core.middleware.AuditContextMiddleware',
@@ -135,6 +137,7 @@ TEMPLATES = [
                 'core.context_processors.recent_notifications_context',
                 'core.context_processors.notification_sections',
                 'core.context_processors.user_preference_context',
+                'core.context_processors.tenant_context',
                 'core.context_processors.security_context',
             ],
         },

@@ -161,9 +161,9 @@ def get_full_vendor_context(vendor):
 # FRAMEWORK COVERAGE
 # ------------------------------------------------------------------
 
-def get_framework_coverage(framework):
+def get_framework_coverage(framework, organization=None):
     """
-    Weighted coverage stats for a framework.
+    Weighted coverage stats for a framework (scoped to ``organization`` when set).
     A requirement is 'covered' if any internal Control maps to it via
     either the legacy M2M or ControlFrameworkMapping.
 
@@ -173,6 +173,10 @@ def get_framework_coverage(framework):
       subset / intersects -> 0.5
     """
     from controls.models import Control, ControlFrameworkMapping
+    from core.tenancy import get_current_organization
+
+    if organization is None:
+        organization = get_current_organization()
 
     weights = {
         'equal':              1.0,
@@ -185,17 +189,22 @@ def get_framework_coverage(framework):
     all_fc = list(framework.controls.all())
     total = len(all_fc)
 
+    ctl_qs = Control.objects.filter(framework_controls__framework=framework)
+    map_qs = ControlFrameworkMapping.objects.filter(
+        framework_control__framework=framework
+    ).select_related('framework_control')
+    if organization is not None:
+        ctl_qs = ctl_qs.filter(organization=organization)
+        map_qs = map_qs.filter(control__organization=organization)
+
     # Legacy M2M links (implicit full coverage)
     direct_ids = set(
-        Control.objects.filter(framework_controls__framework=framework)
-        .values_list('framework_controls__pk', flat=True)
+        ctl_qs.values_list('framework_controls__pk', flat=True)
     )
 
     # New mapping model with relationship weights
     mapping_weight = {}
-    for m in ControlFrameworkMapping.objects.filter(
-        framework_control__framework=framework
-    ).select_related('framework_control'):
+    for m in map_qs:
         fc_id = m.framework_control_id
         w = weights.get(m.relationship, 1.0)
         mapping_weight[fc_id] = max(mapping_weight.get(fc_id, 0), w)
@@ -231,13 +240,20 @@ def get_framework_coverage(framework):
     }
 
 
-def get_control_coverage_by_control_for_framework(framework):
-    from controls.models import Control, ControlFrameworkMapping
+def get_control_coverage_by_control_for_framework(framework, organization=None):
+    from controls.models import Control
+    from core.tenancy import get_current_organization
+
+    if organization is None:
+        organization = get_current_organization()
 
     rows = []
     for fc in framework.controls.all().order_by('code'):
-        direct = Control.objects.filter(framework_controls=fc).distinct()
-        mapped = Control.objects.filter(framework_mappings__framework_control=fc).distinct()
-        covering = (direct | mapped).distinct()
+        direct = Control.objects.filter(framework_controls=fc)
+        mapped = Control.objects.filter(framework_mappings__framework_control=fc)
+        if organization is not None:
+            direct = direct.filter(organization=organization)
+            mapped = mapped.filter(organization=organization)
+        covering = (direct.distinct() | mapped.distinct()).distinct()
         rows.append((fc, list(covering)))
     return rows
