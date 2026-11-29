@@ -78,10 +78,12 @@
             <a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener" class="sidebar-link d-flex">
                 <i class="bi bi-file-earmark-pdf"></i><span>Executive Report</span>
             </a>
-            {% if user.is_hod or user.is_superuser %}
+            {% if user.is_superuser %}
             <a href="{% url 'core:history' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'history' %}active{% endif %}">
-                <i class="bi bi-clock-history"></i><span>Change Log</span>
+                <i class="bi bi-clock-history"></i><span>Audit Logs</span>
             </a>
+            {% endif %}
+            {% if user.is_hod or user.is_superuser %}
             <a href="{% url 'core:data_exchange' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'data_exchange' %}active{% endif %}">
                 <i class="bi bi-arrow-left-right"></i><span>Import / Export</span>
             </a>
@@ -286,7 +288,7 @@
             <div class="app-footer-links">
                 <a href="{% url 'core:help' %}">Help</a>
                 <a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener">Executive Report</a>
-                {% if user.is_hod or user.is_superuser %}<a href="{% url 'core:history' %}">Change Log</a>{% endif %}
+                {% if user.is_superuser %}<a href="{% url 'core:history' %}">Audit Logs</a>{% endif %}
                 <a href="{% url 'core:settings' %}">Settings</a>
             </div>
             <div class="app-footer-copy">

@@ -16,6 +16,7 @@ class CoreConfig(AppConfig):
         )
         import core.settings_model  # noqa
         import core.notification_signals  # noqa
+        import core.audit_signals  # noqa
 
 
 @receiver(post_migrate)

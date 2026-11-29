@@ -211,6 +211,33 @@ class RequestIDMiddleware:
         return response
 
 
+class AuditContextMiddleware:
+    """Bind actor, route, IP, user-agent, and request_id for audit signal logging."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from .audit_log import reset_audit_context, set_audit_context
+        from .rate_limit import client_ip
+
+        path = (getattr(request, 'path', '') or '')[:500]
+        user = getattr(request, 'user', None)
+        token = set_audit_context({
+            'actor': user if getattr(user, 'is_authenticated', False) else None,
+            'http_method': (getattr(request, 'method', '') or '')[:16],
+            'path': path,
+            'ip_address': (client_ip(request) or '')[:64],
+            'user_agent': (request.META.get('HTTP_USER_AGENT', '') or '')[:300],
+            'request_id': (getattr(request, 'request_id', '') or '')[:64],
+            'source': 'admin' if path.startswith('/admin/') else 'web',
+        })
+        try:
+            return self.get_response(request)
+        finally:
+            reset_audit_context(token)
+
+
 class RequestValidationMiddleware:
     """Reject malformed requests before they reach a view.
 

@@ -53,7 +53,22 @@ class SecurePasswordChangeView(PasswordChangeView):
 @require_POST
 def sign_out_all_devices(request):
     """Revoke every active session belonging to the signed-in user."""
-    request.user.revoke_sessions()
+    from .audit_log import record_audit_event
+
+    actor = request.user
+    actor.revoke_sessions()
+    record_audit_event(
+        action='sessions_revoked',
+        actor=actor,
+        app_label='auth',
+        model_name='session',
+        model_label='Authentication',
+        object_id=str(actor.pk),
+        object_repr=actor.username,
+        record_department=getattr(getattr(actor, 'department', None), 'name', '') or '',
+        summary=f'{actor.username} signed out all devices and rotated session nonce.',
+        request=request,
+    )
     auth.logout(request)
     return redirect(f"{reverse(settings.LOGIN_URL)}?signed_out_all=1")
 
@@ -64,8 +79,22 @@ def revoke_user_sessions(request, pk):
     """Superuser-only: immediately revoke all active sessions for a user."""
     if not request.user.is_superuser:
         raise PermissionDenied('Only superadmins can revoke another user\'s sessions.')
+    from .audit_log import record_audit_event
+
     target = get_object_or_404(real_users(), pk=pk)
     target.revoke_sessions()
+    record_audit_event(
+        action='sessions_revoked',
+        actor=request.user,
+        app_label='core',
+        model_name='user',
+        model_label='User',
+        object_id=str(target.pk),
+        object_repr=target.username,
+        record_department=getattr(getattr(target, 'department', None), 'name', '') or '',
+        summary=f'{request.user.username} revoked all active sessions for {target.username}.',
+        request=request,
+    )
     if target.pk == request.user.pk:
         auth.logout(request)
         return redirect(f"{reverse(settings.LOGIN_URL)}?signed_out_all=1")
@@ -82,17 +111,34 @@ def user_reset_password(request, pk):
     """Superuser-only: set a new password for an existing user in-app."""
     if not request.user.is_superuser:
         raise PermissionDenied('Only superadmins can reset another user\'s password.')
+    from .audit_log import record_audit_event
+
     target = get_object_or_404(real_users(), pk=pk)
     pw_form = SetPasswordForm(target, request.POST)
     if pw_form.is_valid():
         pw_form.save()
+        changes = [{'field': 'password', 'label': 'Password', 'old': '[REDACTED]', 'new': '[REDACTED]'}]
         if request.POST.get('must_change_password'):
             target.must_change_password = True
             target.save(update_fields=['must_change_password'])
+            changes.append({'field': 'must_change_password', 'label': 'Must change password', 'old': 'No', 'new': 'Yes'})
         if target.pk == request.user.pk:
             auth.update_session_auth_hash(request, target)
         else:
             target.revoke_sessions()
+        record_audit_event(
+            action='password_reset',
+            actor=request.user,
+            app_label='core',
+            model_name='user',
+            model_label='User',
+            object_id=str(target.pk),
+            object_repr=target.username,
+            record_department=getattr(getattr(target, 'department', None), 'name', '') or '',
+            changes=changes,
+            summary=f'{request.user.username} reset password for {target.username}.',
+            request=request,
+        )
         messages.success(request, f'Password reset for {target.username}.')
         return redirect('core:user_update', pk=target.pk)
 

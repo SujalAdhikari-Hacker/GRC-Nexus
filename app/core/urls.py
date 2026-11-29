@@ -16,7 +16,7 @@ from .views import (
     ExecutiveReportView,
     HelpView,
 )
-from .history_views import HistoryListView
+from .history_views import HistoryExportView, HistoryListView
 from .service_run_views import ServiceRunListView
 from .exchange_views import DataExchangeView, DataExportView
 from .mfa_views import (
@@ -69,6 +69,7 @@ urlpatterns = [
          name='mfa_regenerate_backup_codes'),
     path('help/', HelpView.as_view(), name='help'),
     path('history/', HistoryListView.as_view(), name='history'),
+    path('history/export/', HistoryExportView.as_view(), name='history_export'),
     path('data-exchange/', DataExchangeView.as_view(), name='data_exchange'),
     path('data-exchange/export/<slug:entity>/', DataExportView.as_view(), name='data_export'),
     path('admin-ui/service-runs/', ServiceRunListView.as_view(), name='service_runs'),

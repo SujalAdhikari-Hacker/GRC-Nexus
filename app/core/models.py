@@ -267,3 +267,4 @@ class ServiceRun(models.Model):
 
 # Import for Django model discovery
 from .settings_model import UserPreference  # noqa
+from .audit_log import AuditLog  # noqa

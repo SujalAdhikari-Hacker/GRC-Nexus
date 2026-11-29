@@ -6,6 +6,7 @@ the same image can run locally over HTTP or behind TLS in production.
 """
 from pathlib import Path
 from sys import argv as _argv
+import tempfile
 
 from decouple import Csv, config
 from django.core.exceptions import ImproperlyConfigured
@@ -16,6 +17,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 # production-only behaviour (persistent DB connections, background jobs) that
 # would otherwise stop the test database from being torn down cleanly.
 _IS_TEST = 'test' in _argv
+
+AUDIT_LOG_DIR = (
+    Path(tempfile.gettempdir()) / 'grc_nexus_test_logs'
+    if _IS_TEST
+    else Path(config('AUDIT_LOG_DIR', default=str(BASE_DIR / 'logs')))
+)
+AUDIT_LOG_MAX_BYTES = config('AUDIT_LOG_MAX_BYTES', default=10 * 1024 * 1024, cast=int)
+AUDIT_LOG_BACKUP_COUNT = config('AUDIT_LOG_BACKUP_COUNT', default=10, cast=int)
 
 # --------------------------------------------------------------------------
 # Core
@@ -93,6 +102,7 @@ MIDDLEWARE = [
     'core.middleware.SessionTimeoutMiddleware',
     # Set the PostgreSQL RLS context before any view query runs.
     'core.middleware.RLSMiddleware',
+    'core.middleware.AuditContextMiddleware',
     # Rate limits, MFA and forced password rotation run after authentication
     # so they can key on the user as well as the client address.
     'core.middleware.RateLimitMiddleware',

@@ -1,7 +1,13 @@
-"""Tests for the merged change-log page (core.history_views)."""
-from django.test import TestCase
+"""Tests for the superadmin-only forensic Audit Log (DB + rotating disk log files)."""
+import json
+import tempfile
+from pathlib import Path
 
-from assets.models import Asset
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from assets.models import Asset, AssetCategory
+from core.audit_log import AuditLog
 from core.models import Department, User
 
 
@@ -10,51 +16,190 @@ class ChangeLogTests(TestCase):
     def setUpTestData(cls):
         cls.dept = Department.objects.create(name='CL Dept')
         cls.other = Department.objects.create(name='CL Other')
-        cls.plain = User.objects.create_user('clplain', 'clp@example.com', 'pw', department=cls.dept)
-        cls.hod = User.objects.create_user('clhod', 'clh@example.com', 'pw', department=cls.dept, is_hod=True)
-        cls.superuser = User.objects.create_superuser('clsu', 'cls@example.com', 'pw')
+        cls.audit_dept = Department.objects.create(
+            name='CL Audit Dept', has_org_read_oversight=True,
+        )
+        cls.plain = User.objects.create_user(
+            'clplain', 'clp@example.com', 'OldPass!123', department=cls.dept,
+        )
+        cls.hod = User.objects.create_user(
+            'clhod', 'clh@example.com', 'OldPass!123', department=cls.dept, is_hod=True,
+        )
+        cls.audit_hod = User.objects.create_user(
+            'claud', 'cla@example.com', 'OldPass!123', department=cls.audit_dept, is_hod=True,
+        )
+        cls.superuser = User.objects.create_superuser(
+            'clsu', 'cls@example.com', 'SuperPass!123',
+        )
+        cls.category, _ = AssetCategory.objects.get_or_create(name='Server')
 
-    def test_page_exists_for_hod_and_superuser(self):
-        for user in (self.hod, self.superuser):
-            self.client.force_login(user)
-            resp = self.client.get('/history/')
-            self.assertEqual(resp.status_code, 200, user)
+    def test_only_superuser_can_access_audit_logs_and_exports(self):
+        # Anonymous redirects to login
+        self.assertEqual(self.client.get('/history/').status_code, 302)
+        self.assertEqual(self.client.get('/history/export/?format=csv').status_code, 302)
 
-    def test_page_denied_for_plain_users(self):
-        self.client.force_login(self.plain)
-        resp = self.client.get('/history/')
-        self.assertEqual(resp.status_code, 403)
+        # Standard staff, single-dept HOD, and org-read Audit HOD are all forbidden
+        for u in (self.plain, self.hod, self.audit_hod):
+            self.client.force_login(u)
+            self.assertEqual(self.client.get('/history/').status_code, 403, u.username)
+            self.assertEqual(
+                self.client.get('/history/export/?format=csv').status_code, 403, u.username,
+            )
+            dash = self.client.get(reverse('core:dashboard'))
+            self.assertNotContains(dash, 'Audit Logs')
 
-    def test_requires_login(self):
-        resp = self.client.get('/history/')
-        self.assertEqual(resp.status_code, 302)
-
-    def test_recent_change_shows_up(self):
+        # Superadmin sees Audit Logs & nav link
         self.client.force_login(self.superuser)
-        Asset.objects.create(name='Changed asset', owner_dept=self.dept)
         resp = self.client.get('/history/')
-        entries = resp.context['entries']
-        self.assertTrue(any(e['repr'].endswith('Changed asset') and e['type'] == '+'
-                            for e in entries))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Forensic Audit Logs')
+        self.assertContains(resp, 'Audit Logs')
 
-    def test_filter_by_register_and_type(self):
-        self.client.force_login(self.superuser)
-        asset = Asset.objects.create(name='Filtered asset', owner_dept=self.dept)
-        resp = self.client.get('/history/', {'model': 'assets.asset', 'type': '+'})
-        entries = resp.context['entries']
-        self.assertTrue(entries)
-        self.assertTrue(all(e['type'] == '+' for e in entries))
-        self.assertTrue(any(e['repr'].endswith('Filtered asset') for e in entries))
-        # Filtering for deletions must show nothing for this asset.
-        resp = self.client.get('/history/', {'model': 'assets.asset', 'type': '-'})
-        self.assertFalse(resp.context['entries'])
+    def test_detailed_who_what_where_how_when_and_file_logging(self):
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(AUDIT_LOG_DIR=tmpdir):
+            self.client.force_login(self.hod)
 
-    def test_search_narrows_results(self):
-        Asset.objects.create(name='Zebra-searchable', owner_dept=self.dept)
-        self.client.force_login(self.superuser)
-        resp = self.client.get('/history/', {'q': 'Zebra'})
-        self.assertTrue(any('Zebra-searchable' in e['repr']
-                            for e in resp.context['entries']))
-        resp = self.client.get('/history/', {'q': 'no-such-record-name-123'})
-        self.assertFalse(resp.context['entries'])
-        self.assertContains(resp, 'No changes match')
+            # Create an Asset via Web UI
+            create_resp = self.client.post(
+                reverse('assets:create'),
+                {
+                    'name': 'Audit Target Server',
+                    'asset_type': 'hardware',
+                    'hosting': 'on_prem',
+                    'classification': 'internal',
+                    'environment': 'production',
+                    'owner_dept': self.dept.pk,
+                    'is_active': 'on',
+                    'criticality': 2,
+                    'confidentiality': 2,
+                    'integrity': 2,
+                    'availability': 2,
+                    'value': '1000.00',
+                    'category': self.category.pk,
+                    'description': 'Primary production server monitored by audit log tests.',
+                },
+                HTTP_USER_AGENT='Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0',
+            )
+            self.assertEqual(create_resp.status_code, 302)
+            asset = Asset.objects.get(name='Audit Target Server')
+
+            # Edit the Asset via Web UI to capture exact field-level before -> after diff
+            update_resp = self.client.post(
+                reverse('assets:update', args=[asset.pk]),
+                {
+                    'name': 'Audit Target Server Renamed',
+                    'asset_type': 'hardware',
+                    'hosting': 'on_prem',
+                    'classification': 'confidential',
+                    'environment': 'production',
+                    'owner_dept': self.dept.pk,
+                    'is_active': 'on',
+                    'criticality': 4,
+                    'confidentiality': 3,
+                    'integrity': 3,
+                    'availability': 3,
+                    'value': '2500.00',
+                    'category': self.category.pk,
+                    'description': 'Updated production server description for diff test.',
+                },
+                HTTP_USER_AGENT='Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0',
+            )
+            self.assertEqual(update_resp.status_code, 302)
+
+            upd_log = AuditLog.objects.filter(
+                action='updated', app_label='assets', model_name='asset', object_id=str(asset.pk),
+            ).first()
+            self.assertIsNotNone(upd_log)
+            self.assertEqual(upd_log.actor_username, 'clhod')
+            self.assertEqual(upd_log.actor_role, 'HOD')
+            self.assertEqual(upd_log.actor_department, 'CL Dept')
+            self.assertEqual(upd_log.record_department, 'CL Dept')
+            self.assertEqual(upd_log.http_method, 'POST')
+            self.assertEqual(upd_log.path, reverse('assets:update', args=[asset.pk]))
+            self.assertEqual(upd_log.source, 'web')
+            self.assertTrue(upd_log.request_id)
+            self.assertEqual(upd_log.short_user_agent, 'Chrome / Windows')
+
+            changed_fields = {c['field']: c for c in upd_log.changes}
+            self.assertIn('name', changed_fields)
+            self.assertEqual(changed_fields['name']['old'], 'Audit Target Server')
+            self.assertEqual(changed_fields['name']['new'], 'Audit Target Server Renamed')
+            self.assertIn('criticality', changed_fields)
+
+            # Verify rotating disk files written with both human-readable and JSONL entries
+            log_file = Path(tmpdir) / 'audit_trail.log'
+            jsonl_file = Path(tmpdir) / 'audit_trail.jsonl'
+            self.assertTrue(log_file.exists())
+            self.assertTrue(jsonl_file.exists())
+
+            log_text = log_file.read_text(encoding='utf-8')
+            self.assertIn('WHO=clhod (HOD | CL Dept)', log_text)
+            self.assertIn('Audit Target Server -> Audit Target Server Renamed', log_text)
+            self.assertIn(f'WHERE=POST /assets/{asset.pk}/edit/', log_text)
+
+            jsonl_records = [
+                json.loads(line)
+                for line in jsonl_file.read_text(encoding='utf-8').splitlines()
+                if line.strip()
+            ]
+            self.assertTrue(any(
+                r['action'] == 'updated' and r['who']['username'] == 'clhod'
+                and r['what']['object_id'] == str(asset.pk)
+                for r in jsonl_records
+            ))
+
+            # Superadmin can filter & view field diffs in UI and download CSV/.log/.jsonl
+            self.client.force_login(self.superuser)
+            ui = self.client.get('/history/', {
+                'actor': 'clhod', 'model': 'assets.asset', 'action': 'updated',
+            })
+            self.assertEqual(ui.status_code, 200)
+            self.assertContains(ui, 'Audit Target Server')
+            self.assertContains(ui, 'Audit Target Server Renamed')
+
+            for fmt in ('csv', 'log', 'jsonl'):
+                exp = self.client.get('/history/export/', {'format': fmt})
+                self.assertEqual(exp.status_code, 200, fmt)
+                body = b''.join(exp.streaming_content) if getattr(exp, 'streaming', False) else exp.content
+                self.assertIn(b'Audit Target Server Renamed', body)
+
+    def test_auth_events_and_sensitive_field_redaction(self):
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(AUDIT_LOG_DIR=tmpdir):
+            # Failed sign-in + successful sign-in + sign-out
+            self.client.post(reverse('login'), {'username': 'clplain', 'password': 'WrongPassword999'})
+            failed = AuditLog.objects.filter(action='login_failed', actor_username='clplain').first()
+            self.assertIsNotNone(failed)
+
+            self.client.force_login(self.superuser)
+            # Reset plain user's password in-app — secret must NEVER appear in AuditLog or files
+            secret_pw = 'UltraS3cret!Pass987'
+            self.client.post(
+                reverse('core:user_reset_password', args=[self.plain.pk]),
+                {'new_password1': secret_pw, 'new_password2': secret_pw},
+            )
+            reset_evt = AuditLog.objects.filter(action='password_reset', object_id=str(self.plain.pk)).first()
+            self.assertIsNotNone(reset_evt)
+
+            log_text = (Path(tmpdir) / 'audit_trail.log').read_text(encoding='utf-8')
+            self.assertNotIn(secret_pw, log_text)
+            self.assertNotIn('WrongPassword999', log_text)
+            for row in AuditLog.objects.all():
+                self.assertNotIn(secret_pw, json.dumps(row.changes))
+                self.assertNotIn('WrongPassword999', json.dumps(row.changes))
+
+    def test_search_and_delete_capture(self):
+        with tempfile.TemporaryDirectory() as tmpdir, override_settings(AUDIT_LOG_DIR=tmpdir):
+            asset = Asset.objects.create(
+                name='Zebra-searchable', owner_dept=self.dept, category=self.category,
+            )
+            pk = asset.pk
+            asset.delete()
+            self.assertTrue(AuditLog.objects.filter(action='deleted', object_id=str(pk)).exists())
+
+            self.client.force_login(self.superuser)
+            resp = self.client.get('/history/', {'q': 'Zebra'})
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, 'Zebra-searchable')
+            empty = self.client.get('/history/', {'q': 'no-such-record-name-123'})
+            self.assertFalse(empty.context['entries'])
+            self.assertContains(empty, 'No audit events match')

@@ -3198,18 +3198,20 @@ class Phase2SecurityFixesTests(TestCase):
         )
 
         self.client.force_login(self.hod_a)
-        resp = self.client.get(reverse('core:history'))
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'Dept A Secret Server')
-        self.assertNotContains(resp, 'Dept B Secret Server')
-        self.assertNotContains(resp, 'Private Ping For B')
+        self.assertEqual(self.client.get(reverse('core:history')).status_code, 403)
 
         self.client.force_login(self.audit_hod)
+        self.assertEqual(self.client.get(reverse('core:history')).status_code, 403)
+
+        self.client.force_login(self.admin)
         resp = self.client.get(reverse('core:history'))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'Dept A Secret Server')
         self.assertContains(resp, 'Dept B Secret Server')
-        self.assertNotContains(resp, 'Private Ping For B')
+        self.assertNotIn(
+            'Private Ping For B',
+            [e.object_repr for e in resp.context['entries']],
+        )
 
     def test_department_list_and_user_filter_scoped_for_single_dept_hod(self):
         self.client.force_login(self.hod_a)

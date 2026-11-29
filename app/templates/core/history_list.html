@@ -1,69 +1,211 @@
 {% extends "base.html" %}
-{% block title %}Change Log{% endblock %}
-{% block breadcrumb %}<h1 class="h5 mb-0">Change Log</h1>{% endblock %}
+{% block title %}Audit Logs{% endblock %}
+{% block breadcrumb %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb mb-0">
+    <li class="breadcrumb-item">Administration</li>
+    <li class="breadcrumb-item active">Audit Logs</li>
+  </ol>
+</nav>
+{% endblock %}
 
 {% block content %}
-<p class="text-muted small">
-    Every create (<span class="badge bg-success">+</span>), edit
-    (<span class="badge bg-info">~</span>) and delete
-    (<span class="badge bg-danger">−</span>) recorded by the audit trail,
-    merged across all tracked registers. Covers the last 180 days —
-    searching scans the newest rows per register, so pick a register below
-    for a deep dive.
-</p>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h5 class="mb-0"><i class="bi bi-shield-lock"></i> Forensic Audit Logs <span class="badge bg-danger ms-1">Superadmin Only</span></h5>
+        <small class="text-muted">
+            Detailed trail of WHO acted, WHAT changed (before → after), WHERE it occurred, HOW it arrived, and WHEN.
+            Persisted to <code>{{ log_file_path }}</code> &amp; <code>audit_trail.jsonl</code>.
+        </small>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{% url 'core:history_export' %}?format=csv{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if selected_actor %}&actor={{ selected_actor|urlencode }}{% endif %}{% if selected_model %}&model={{ selected_model|urlencode }}{% endif %}{% if selected_action %}&action={{ selected_action|urlencode }}{% endif %}{% if selected_source %}&source={{ selected_source|urlencode }}{% endif %}{% if date_from %}&from={{ date_from|urlencode }}{% endif %}{% if date_to %}&to={{ date_to|urlencode }}{% endif %}" class="btn btn-sm btn-outline-dark">
+            <i class="bi bi-filetype-csv"></i> Export CSV
+        </a>
+        <a href="{% url 'core:history_export' %}?format=log" class="btn btn-sm btn-outline-dark">
+            <i class="bi bi-file-text"></i> Download .log
+        </a>
+        <a href="{% url 'core:history_export' %}?format=jsonl" class="btn btn-sm btn-outline-dark">
+            <i class="bi bi-braces"></i> Download .jsonl
+        </a>
+    </div>
+</div>
 
-<form method="get" class="row g-2 align-items-center mb-3">
-    <div class="col-md-4">
-        <input type="text" name="q" class="form-control form-control-sm" placeholder="Search record names..." value="{{ search_query }}" aria-label="Search records">
+<div class="row g-3 mb-3">
+    <div class="col-md-3"><div class="stat-card"><div class="value">{{ total_events }}</div><div class="label"><i class="bi bi-journal-text"></i> Total Audit Events</div></div></div>
+    <div class="col-md-3"><div class="stat-card"><div class="value text-primary">{{ today_events }}</div><div class="label"><i class="bi bi-calendar-event"></i> Recorded Today</div></div></div>
+    <div class="col-md-3"><div class="stat-card"><div class="value text-success">{{ change_events }}</div><div class="label"><i class="bi bi-pencil-square"></i> Data Mutations</div></div></div>
+    <div class="col-md-3"><div class="stat-card"><div class="value text-warning">{{ security_events }}</div><div class="label"><i class="bi bi-key"></i> Auth &amp; Security Events</div></div></div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body py-2">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label small text-muted mb-1" for="id_q">Search</label>
+                <input id="id_q" type="text" name="q" class="form-control form-control-sm" placeholder="User, record, path, IP, req ID..." value="{{ search_query }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="id_actor">Who (User)</label>
+                <select id="id_actor" name="actor" class="form-select form-select-sm">
+                    <option value="">All users</option>
+                    {% for username in actor_choices %}
+                        <option value="{{ username }}" {% if selected_actor == username %}selected{% endif %}>{{ username }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="id_model">Register</label>
+                <select id="id_model" name="model" class="form-select form-select-sm">
+                    <option value="">All registers</option>
+                    {% for value, label in model_choices %}
+                        <option value="{{ value }}" {% if selected_model == value %}selected{% endif %}>{{ label|capfirst }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-1" for="id_action">Action</label>
+                <select id="id_action" name="action" class="form-select form-select-sm">
+                    <option value="">All actions</option>
+                    {% for value, label in action_choices %}
+                        <option value="{{ value }}" {% if selected_action == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-1">
+                <label class="form-label small text-muted mb-1" for="id_source">How</label>
+                <select id="id_source" name="source" class="form-select form-select-sm">
+                    <option value="">All</option>
+                    {% for value, label in source_choices %}
+                        <option value="{{ value }}" {% if selected_source == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-1">
+                <label class="form-label small text-muted mb-1" for="id_from">From</label>
+                <input id="id_from" type="date" name="from" class="form-control form-control-sm" value="{{ date_from }}">
+            </div>
+            <div class="col-md-1">
+                <label class="form-label small text-muted mb-1" for="id_to">To</label>
+                <input id="id_to" type="date" name="to" class="form-control form-control-sm" value="{{ date_to }}">
+            </div>
+            <div class="col-12 d-flex justify-content-end gap-2 pt-1">
+                <a href="{% url 'core:history' %}" class="btn btn-sm btn-outline-secondary">Reset</a>
+                <button type="submit" class="btn btn-sm btn-dark">Filter Logs</button>
+            </div>
+        </form>
     </div>
-    <div class="col-md-4">
-        <select name="model" class="form-select form-select-sm" aria-label="Register">
-            <option value="">All registers</option>
-            {% for value, label in model_choices %}
-                <option value="{{ value }}" {% if selected_model == value %}selected{% endif %}>{{ label|capfirst }}</option>
-            {% endfor %}
-        </select>
-    </div>
-    <div class="col-md-3">
-        <select name="type" class="form-select form-select-sm" aria-label="Change type">
-            <option value="">All change types</option>
-            <option value="+" {% if selected_type == '+' %}selected{% endif %}>Created</option>
-            <option value="~" {% if selected_type == '~' %}selected{% endif %}>Changed</option>
-            <option value="-" {% if selected_type == '-' %}selected{% endif %}>Deleted</option>
-        </select>
-    </div>
-    <div class="col-md-1"><button class="btn btn-sm btn-dark w-100">Filter</button></div>
-</form>
+</div>
 
 <div class="card">
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table class="table table-sm table-hover mb-0 align-middle">
-                <thead>
+            <table class="table table-sm table-hover mb-0 align-top">
+                <thead class="table-light">
                     <tr>
                         <th scope="col">When</th>
-                        <th scope="col">By</th>
-                        <th scope="col">Action</th>
-                        <th scope="col">Record</th>
-                        <th scope="col">Register</th>
+                        <th scope="col">Who</th>
+                        <th scope="col">What &amp; Field Diffs</th>
+                        <th scope="col">Where</th>
+                        <th scope="col">How</th>
                     </tr>
                 </thead>
                 <tbody>
                 {% for entry in entries %}
                     <tr>
-                        <td class="small text-muted" style="white-space: nowrap;">{{ entry.when|date:"M d, Y H:i" }}</td>
-                        <td class="small">{{ entry.user }}</td>
-                        <td>
-                            {% if entry.type == '+' %}<span class="badge bg-success" title="Created">Created</span>
-                            {% elif entry.type == '~' %}<span class="badge bg-info" title="Changed">Changed</span>
-                            {% else %}<span class="badge bg-danger" title="Deleted">Deleted</span>{% endif %}
+                        <td class="small text-muted text-nowrap">
+                            <div>{{ entry.timestamp|date:"M d, Y" }}</div>
+                            <code>{{ entry.timestamp|date:"H:i:s" }}</code>
                         </td>
-                        <td class="small">{{ entry.repr|truncatechars:80 }}</td>
-                        <td class="small text-muted">{{ entry.model_label|capfirst }}</td>
+                        <td class="small">
+                            <div class="fw-semibold">{{ entry.actor_username|default:"system" }}</div>
+                            {% if entry.actor_full_name %}<div class="text-muted">{{ entry.actor_full_name }}</div>{% endif %}
+                            <div class="mt-1">
+                                <span class="badge {% if entry.actor_role == 'Superadmin' %}bg-danger{% elif entry.actor_role == 'HOD' %}bg-info text-dark{% elif entry.actor_role == 'Anonymous' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">{{ entry.actor_role|default:"System" }}</span>
+                                {% if entry.actor_department %}<span class="text-muted ms-1">{{ entry.actor_department }}</span>{% endif %}
+                            </div>
+                        </td>
+                        <td class="small" style="min-width: 280px;">
+                            <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                {% if entry.action == 'created' %}<span class="badge bg-success">Created</span>
+                                {% elif entry.action == 'updated' %}<span class="badge bg-info text-dark">Updated</span>
+                                {% elif entry.action == 'deleted' %}<span class="badge bg-danger">Deleted</span>
+                                {% elif entry.action == 'login' %}<span class="badge bg-primary">Signed In</span>
+                                {% elif entry.action == 'logout' %}<span class="badge bg-secondary">Signed Out</span>
+                                {% elif entry.action == 'login_failed' %}<span class="badge bg-danger">Failed Sign-In</span>
+                                {% elif entry.action == 'password_reset' %}<span class="badge bg-warning text-dark">Password Reset</span>
+                                {% elif entry.action == 'sessions_revoked' %}<span class="badge bg-warning text-dark">Sessions Revoked</span>
+                                {% else %}<span class="badge bg-dark">{{ entry.get_action_display }}</span>{% endif %}
+                                <span class="badge bg-dark">{{ entry.model_label|default:"System" }}{% if entry.object_id %} #{{ entry.object_id }}{% endif %}</span>
+                                {% if entry.object_repr %}<strong>{{ entry.object_repr|truncatechars:70 }}</strong>{% endif %}
+                            </div>
+                            {% if entry.changes %}
+                                <ul class="list-unstyled mb-0 ps-2 border-start border-2">
+                                    {% for ch in entry.changes|slice:":3" %}
+                                        <li class="mb-1">
+                                            <span class="fw-semibold">{{ ch.label|default:ch.field }}:</span>
+                                            {% if ch.old and ch.new %}
+                                                <span class="text-danger">{{ ch.old|truncatechars:70 }}</span>
+                                                <span class="text-muted">→</span>
+                                                <span class="text-success">{{ ch.new|truncatechars:70 }}</span>
+                                            {% elif ch.new %}
+                                                <span class="text-success">+ {{ ch.new|truncatechars:90 }}</span>
+                                            {% elif ch.old %}
+                                                <span class="text-danger">− {{ ch.old|truncatechars:90 }}</span>
+                                            {% endif %}
+                                        </li>
+                                    {% endfor %}
+                                </ul>
+                                {% if entry.changes|length > 3 %}
+                                    <details class="mt-1">
+                                        <summary class="text-muted" style="cursor:pointer;">Show all {{ entry.changes|length }} field changes</summary>
+                                        <ul class="list-unstyled mb-0 ps-2 border-start border-2 mt-1">
+                                            {% for ch in entry.changes|slice:"3:" %}
+                                                <li class="mb-1">
+                                                    <span class="fw-semibold">{{ ch.label|default:ch.field }}:</span>
+                                                    {% if ch.old and ch.new %}
+                                                        <span class="text-danger">{{ ch.old|truncatechars:120 }}</span>
+                                                        <span class="text-muted">→</span>
+                                                        <span class="text-success">{{ ch.new|truncatechars:120 }}</span>
+                                                    {% elif ch.new %}
+                                                        <span class="text-success">+ {{ ch.new|truncatechars:140 }}</span>
+                                                    {% elif ch.old %}
+                                                        <span class="text-danger">− {{ ch.old|truncatechars:140 }}</span>
+                                                    {% endif %}
+                                                </li>
+                                            {% endfor %}
+                                        </ul>
+                                    </details>
+                                {% endif %}
+                            {% elif entry.summary %}
+                                <div class="text-muted">{{ entry.summary }}</div>
+                            {% endif %}
+                        </td>
+                        <td class="small">
+                            {% if entry.path %}
+                                <div>
+                                    {% if entry.http_method %}<span class="badge bg-light text-dark border">{{ entry.http_method }}</span>{% endif %}
+                                    <code>{{ entry.path|truncatechars:45 }}</code>
+                                </div>
+                            {% else %}
+                                <span class="text-muted">Internal / CLI</span>
+                            {% endif %}
+                            {% if entry.record_department %}
+                                <div class="text-muted mt-1"><i class="bi bi-building"></i> {{ entry.record_department }}</div>
+                            {% endif %}
+                        </td>
+                        <td class="small text-nowrap">
+                            <div><span class="badge bg-light text-dark border">{{ entry.get_source_display }}</span></div>
+                            <div class="text-muted mt-1">IP: <code>{{ entry.ip_address|default:"—" }}</code></div>
+                            <div class="text-muted">{{ entry.short_user_agent }}</div>
+                            {% if entry.request_id %}
+                                <div class="text-muted" title="{{ entry.request_id }}">Req: <code>{{ entry.request_id|truncatechars:12 }}</code></div>
+                            {% endif %}
+                        </td>
                     </tr>
                 {% empty %}
                     <tr><td colspan="5" class="text-center text-muted py-4">
-                        No changes match — widen the date window by picking a register, or clear the search.
+                        No audit events match your filters.
                     </td></tr>
                 {% endfor %}
                 </tbody>
