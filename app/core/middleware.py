@@ -314,6 +314,14 @@ class SecurityHeadersMiddleware:
             'camera=(), microphone=(), geolocation=(), payment=(), '
             'usb=(), interest-cohort=()'
         )
+        user = getattr(request, 'user', None)
+        if (
+            user is not None
+            and getattr(user, 'is_authenticated', False)
+            and not request.path.startswith('/static/')
+            and 'Cache-Control' not in response.headers
+        ):
+            response.headers['Cache-Control'] = 'no-store, private'
         return response
 
 
