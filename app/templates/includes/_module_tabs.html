@@ -70,8 +70,11 @@ Rendered inside base.html with `ns` (namespace) and `urlname` in scope.
 
 {% elif ns == 'vulnerabilities' %}
 <nav class="module-tabs" aria-label="Vulnerabilities navigation">
-    <a href="{% url 'vulnerabilities:finding_list' %}" class="module-tab {% if urlname == 'finding_list' or urlname == 'finding_detail' or urlname == 'vulnerability_list' or urlname == 'vulnerability_detail' %}active{% endif %}">
+    <a href="{% url 'vulnerabilities:finding_list' %}" class="module-tab {% if urlname == 'finding_list' or urlname == 'finding_detail' or urlname == 'finding_update' %}active{% endif %}">
         <i class="bi bi-bug"></i><span>Findings</span>
+    </a>
+    <a href="{% url 'vulnerabilities:vulnerability_list' %}" class="module-tab {% if urlname == 'vulnerability_list' or urlname == 'vulnerability_detail' %}active{% endif %}">
+        <i class="bi bi-journal-code"></i><span>CVE Catalog</span>
     </a>
     <a href="{% url 'vulnerabilities:live_feed' %}" class="module-tab {% if urlname == 'live_feed' %}active{% endif %}">
         <i class="bi bi-rss"></i><span>Live CVE Feed</span>

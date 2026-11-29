@@ -245,6 +245,12 @@ def exclude_anonymous_user_from_form(form, user=None):
             if current_pks:
                 dept_q |= Q(pk__in=current_pks)
             field.queryset = field.queryset.filter(dept_q)
+            if name in ('owner_dept', 'department') and not is_m2m:
+                if current_pks:
+                    field.disabled = True
+                elif getattr(user, 'department_id', None):
+                    field.initial = user.department_id
+                    field.disabled = True
         elif (
             hasattr(model, 'owner_dept')
             and user is not None

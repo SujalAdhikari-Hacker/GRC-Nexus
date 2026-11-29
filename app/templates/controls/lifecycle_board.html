@@ -64,6 +64,10 @@
 </div>
 
 {# ---------- Kanban board ---------- #}
+<div class="d-flex justify-content-between align-items-center mb-2 small text-muted">
+    <span><i class="bi bi-arrows"></i> Scroll horizontally to view all 7 lifecycle stages</span>
+    <span class="badge bg-secondary">{{ stages|length }} stages</span>
+</div>
 <div style="display:flex; gap:12px; overflow-x:auto; padding-bottom:8px;">
     {% for stage in stages %}
     <div class="kanban-col">

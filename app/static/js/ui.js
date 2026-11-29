@@ -116,7 +116,6 @@
     }
 
     function init() {
-        animateCountUps();
         scrollActiveModuleTab();
     }
 

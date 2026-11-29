@@ -52,7 +52,16 @@
     <div class="error-actions">
         <a href="{% url 'core:dashboard' %}" class="btn btn-dark">Back to dashboard</a>
         <a href="{% url 'core:notifications' %}" class="btn btn-outline-secondary">Notifications</a>
+        <a href="{% url 'core:help' %}" class="btn btn-outline-secondary">Help</a>
     </div>
+    {% if user.is_authenticated %}
+    <div class="d-flex flex-wrap justify-content-center gap-3 mt-3 small">
+        <a href="{% url 'risks:list' %}" class="text-decoration-none">Risks</a>
+        <a href="{% url 'controls:list' %}" class="text-decoration-none">Controls</a>
+        <a href="{% url 'vulnerabilities:finding_list' %}" class="text-decoration-none">Vulnerabilities</a>
+        <a href="{% url 'tickets:list' %}" class="text-decoration-none">Tickets</a>
+    </div>
+    {% endif %}
     <div class="error-footer">
         GRC Nexus · Governance, Risk &amp; Compliance Platform
     </div>

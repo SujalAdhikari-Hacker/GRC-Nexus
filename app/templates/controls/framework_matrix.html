@@ -61,21 +61,21 @@
 {# ---------- Legend ---------- #}
 <div class="card mb-3">
     <div class="card-body py-3">
-        <div class="row g-3 align-items-center">
-            <div class="col-md-7">
-                <strong class="me-2">Legend:</strong>
-                <span class="badge bg-success me-2">✓</span> Mapped
-                <span class="mx-2">·</span>
-                <span class="badge bg-secondary me-2">—</span> Not mapped
-                <span class="mx-2">·</span>
-                <span class="text-muted small">Hover a cell to see which requirements are covered</span>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <strong>Legend:</strong>
+                <span class="badge bg-success">✓</span><span>Mapped</span>
+                <span class="text-muted">·</span>
+                <span class="badge bg-secondary">—</span><span>Not mapped</span>
+                <span class="text-muted">·</span>
+                <span class="text-muted small">Hover a cell to inspect covered requirements</span>
             </div>
-            <div class="col-md-5 text-end">
-                <strong class="me-2">Relationship types:</strong>
-                <span class="badge bg-dark me-1">Equal</span>
-                <span class="badge bg-info text-dark me-1">Subset</span>
-                <span class="badge bg-primary me-1">Superset</span>
-                <span class="badge bg-warning text-dark me-1">Intersects</span>
+            <div class="d-flex flex-wrap align-items-center gap-1">
+                <strong class="me-1">Relationships:</strong>
+                <span class="badge bg-dark">Equal</span>
+                <span class="badge bg-info text-dark">Subset</span>
+                <span class="badge bg-primary">Superset</span>
+                <span class="badge bg-warning text-dark">Intersects</span>
                 <span class="badge bg-secondary">Partial</span>
             </div>
         </div>
@@ -84,14 +84,15 @@
 
 {# ---------- Matrix ---------- #}
 <div class="card">
-    <div class="card-header bg-white">
+    <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
         <strong>{{ total_controls }} control{{ total_controls|pluralize }} across {{ frameworks|length }} framework{{ frameworks|length|pluralize }}</strong>
+        <small class="text-muted"><i class="bi bi-arrows"></i> Scroll horizontally to compare all frameworks</small>
     </div>
     <div class="table-responsive">
         <table class="table mb-0 align-middle fs-12-5">
             <thead class="table-light">
                 <tr>
-                    <th scope="col" style="min-width:180px;">Internal Control</th>
+                    <th scope="col" class="sticky-col" style="min-width:190px;">Internal Control</th>
                     <th scope="col" style="min-width:120px;">Category</th>
                     {% for fw in frameworks %}
                         <th scope="col" class="text-center" style="min-width:90px;">{{ fw.name }}</th>
@@ -101,7 +102,7 @@
             <tbody>
             {% for row in matrix_rows %}
                 <tr>
-                    <td>
+                    <td class="sticky-col">
                         <a href="{% url 'controls:detail' row.control.pk %}"><strong>{{ row.control.name|truncatechars:40 }}</strong></a>
                         <div class="small text-muted"><code>{{ row.control.code }}</code></div>
                     </td>
