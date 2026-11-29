@@ -1959,16 +1959,30 @@ a.brand-version:hover {
     padding: 5px 8px;
     font-size: 11.5px;
     font-weight: 500;
-    color: var(--brand-200);
-    background: var(--brand-800);
-    border: 1px solid var(--brand-700);
+    color: #E2E8F0;
+    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.22);
     border-radius: 5px;
     cursor: pointer;
     transition: background 0.12s ease, color 0.12s ease;
 }
 .sidebar-exit-btn:hover {
-    background: var(--brand-700);
+    background: rgba(255, 255, 255, 0.18);
     color: #FFFFFF;
+}
+
+.auth-mobile-brand {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 20px;
+}
+.auth-mobile-brand .brand-mark {
+    width: 30px;
+    height: 30px;
+}
+@media (max-width: 900px) {
+    .auth-mobile-brand { display: flex; }
 }
 
 .update-banner {

@@ -283,10 +283,16 @@ def build_statements(connection=None):
             f'DROP POLICY IF EXISTS {OVERSIGHT_POLICY_NAME} ON "core_auditlog"',
             'DROP POLICY IF EXISTS grc_auditlog_insert ON "core_auditlog"',
             'DROP POLICY IF EXISTS grc_auditlog_super_read ON "core_auditlog"',
+            'DROP POLICY IF EXISTS grc_auditlog_super_update ON "core_auditlog"',
             'CREATE POLICY grc_auditlog_insert ON "core_auditlog" FOR INSERT WITH CHECK (true)',
             (
                 'CREATE POLICY grc_auditlog_super_read ON "core_auditlog" FOR SELECT '
                 "USING (current_setting('app.bypass_rls', true) = 'on')"
+            ),
+            (
+                'CREATE POLICY grc_auditlog_super_update ON "core_auditlog" FOR UPDATE '
+                "USING (current_setting('app.bypass_rls', true) = 'on') "
+                "WITH CHECK (current_setting('app.bypass_rls', true) = 'on')"
             ),
         ])
     return statements
@@ -335,6 +341,7 @@ def remove_rls(apps=None, schema_editor=None, connection=None):
         if 'core_auditlog' in tables:
             cursor.execute('DROP POLICY IF EXISTS grc_auditlog_insert ON "core_auditlog"')
             cursor.execute('DROP POLICY IF EXISTS grc_auditlog_super_read ON "core_auditlog"')
+            cursor.execute('DROP POLICY IF EXISTS grc_auditlog_super_update ON "core_auditlog"')
             cursor.execute('ALTER TABLE "core_auditlog" NO FORCE ROW LEVEL SECURITY')
             cursor.execute('ALTER TABLE "core_auditlog" DISABLE ROW LEVEL SECURITY')
         cursor.execute('DROP FUNCTION IF EXISTS grc_can_access(text, bigint)')

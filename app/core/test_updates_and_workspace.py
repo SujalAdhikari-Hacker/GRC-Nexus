@@ -214,3 +214,27 @@ class TwoLayerWorkspaceFlowTests(TestCase):
         self.assertContains(dash, 'Compliance Portal')
         self.assertNotContains(dash, 'All Organizations')
         self.assertEqual(self.client.post(reverse('core:org_exit')).status_code, 403)
+
+    def test_org_profile_get_handles_multiple_tenants_and_roles_ui_clean(self):
+        from core.models import OrganisationProfile
+
+        # Singleton profile pk=1 exists alongside multiple client org profiles without PK collision
+        singleton = OrganisationProfile.get()
+        self.assertEqual(singleton.pk, 1)
+        org_b = Organization.objects.create(name='TwoLayer Beta Ltd.', industry='Cloud', created_by_auditor=self.lead)
+        p_a = OrganisationProfile.get(organization=self.org_a)
+        p_b = OrganisationProfile.get(organization=org_b)
+        self.assertNotEqual(p_a.pk, p_b.pk)
+
+        self.client.force_login(self.superadmin)
+        roles_resp = self.client.get(reverse('core:roles_permissions'))
+        self.assertEqual(roles_resp.status_code, 200)
+        self.assertContains(roles_resp, '4-Tier Multi-Tenant RBAC')
+        self.assertContains(roles_resp, 'LEAD_AUDITOR')
+        self.assertContains(roles_resp, 'AUDIT_ASSISTANT')
+
+        users_resp = self.client.get(reverse('core:users_list'), {'role': 'LEAD_AUDITOR'})
+        self.assertEqual(users_resp.status_code, 200)
+        self.assertContains(users_resp, 'tl_lead')
+        self.assertNotContains(users_resp, 'tl_officer')
+        self.assertContains(users_resp, 'General Compliance (TwoLayer Alpha Corp)')

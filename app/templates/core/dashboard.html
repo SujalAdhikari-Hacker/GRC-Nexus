@@ -33,7 +33,7 @@
         <h2 class="welcome-title">Welcome back, {{ user.get_full_name|default:user.username }}</h2>
         <p class="welcome-subtitle mb-0">
             {% if active_organization %}
-                Managing GRC posture, controls, evidence &amp; audits for <strong>{{ active_organization.name }}</strong>.
+                Managing GRC posture, controls, evidence &amp; audits for <strong>{{ active_organization.name }}</strong>
             {% else %}
                 Track open actions, review risk posture, and jump straight into what needs attention today.
             {% endif %}

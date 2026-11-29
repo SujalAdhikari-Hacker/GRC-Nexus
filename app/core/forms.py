@@ -7,18 +7,19 @@ from .models import User, Department
 class CustomUserCreationForm(UserCreationForm):
     class Meta:
         model = User
-        fields = ('username', 'email', 'first_name', 'last_name',
-                  'role', 'account_status', 'department', 'is_hod', 'groups')
+        fields = (
+            'username', 'email', 'first_name', 'last_name',
+            'role', 'account_status', 'department',
+        )
 
 
 class CustomUserChangeForm(forms.ModelForm):
     class Meta:
         model = User
-        fields = ('username', 'email', 'first_name', 'last_name',
-                  'role', 'account_status', 'department', 'is_hod', 'is_active', 'groups')
-        widgets = {
-            'groups': forms.SelectMultiple(attrs={'size': 8}),
-        }
+        fields = (
+            'username', 'email', 'first_name', 'last_name',
+            'role', 'account_status', 'department', 'is_active',
+        )
 
 
 class DepartmentForm(forms.ModelForm):

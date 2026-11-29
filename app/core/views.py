@@ -477,11 +477,15 @@ class UserListView(HODOrSuperuserMixin, ListView):
             )
             if active_org.created_by_auditor_id:
                 member_ids.append(active_org.created_by_auditor_id)
-            qs = real_users().filter(pk__in=member_ids).select_related('department').prefetch_related('groups')
+            qs = real_users().filter(pk__in=member_ids).select_related('department').prefetch_related(
+                'groups', 'organization_memberships__organization'
+            )
         else:
             qs = scope_queryset(
                 real_users(), self.request.user, field='department'
-            ).select_related('department').prefetch_related('groups')
+            ).select_related('department').prefetch_related(
+                'groups', 'organization_memberships__organization'
+            )
         q = search_query(self.request.GET.get('q', ''))
         if q:
             qs = qs.filter(
@@ -491,15 +495,24 @@ class UserListView(HODOrSuperuserMixin, ListView):
         if dept:
             qs = qs.filter(department_id=positive_int(dept, 'department'))
         role = choice(
-            self.request.GET.get('role'), {'hod', 'super', 'user'},
+            self.request.GET.get('role'),
+            {
+                User.ROLE_SUPERADMIN,
+                User.ROLE_LEAD_AUDITOR,
+                User.ROLE_AUDIT_ASSISTANT,
+                User.ROLE_COMPLIANCE_OFFICER,
+                'hod', 'super', 'user',
+            },
             'role', allow_blank=True,
         )
         if role == 'hod':
             qs = qs.filter(is_hod=True)
-        elif role == 'super':
-            qs = qs.filter(is_superuser=True)
+        elif role == 'super' or role == User.ROLE_SUPERADMIN:
+            qs = qs.filter(Q(is_superuser=True) | Q(role=User.ROLE_SUPERADMIN))
         elif role == 'user':
             qs = qs.filter(is_hod=False, is_superuser=False)
+        elif role in (User.ROLE_LEAD_AUDITOR, User.ROLE_AUDIT_ASSISTANT, User.ROLE_COMPLIANCE_OFFICER):
+            qs = qs.filter(role=role, is_superuser=False)
         return qs.order_by('username')
 
     def get_context_data(self, **kwargs):
@@ -514,11 +527,11 @@ class UserListView(HODOrSuperuserMixin, ListView):
             base = scope_queryset(real_users(), self.request.user, field='department')
         user = self.request.user
         if active_org is not None:
-            ctx['departments'] = Department.objects.filter(organization=active_org)
+            ctx['departments'] = Department.objects.filter(organization=active_org).select_related('organization')
         elif user.is_superuser or user_has_org_read(user):
-            ctx['departments'] = Department.objects.all()
+            ctx['departments'] = Department.objects.all().select_related('organization')
         elif getattr(user, 'department_id', None):
-            ctx['departments'] = Department.objects.filter(pk=user.department_id)
+            ctx['departments'] = Department.objects.filter(pk=user.department_id).select_related('organization')
         else:
             ctx['departments'] = Department.objects.none()
         ctx['search_query'] = self.request.GET.get('q', '')
@@ -527,6 +540,9 @@ class UserListView(HODOrSuperuserMixin, ListView):
         ctx['total_count'] = base.count()
         ctx['hod_count'] = base.filter(is_hod=True).count()
         ctx['super_count'] = base.filter(is_superuser=True).count()
+        ctx['lead_auditor_count'] = base.filter(role=User.ROLE_LEAD_AUDITOR, is_superuser=False).count()
+        ctx['assistant_count'] = base.filter(role=User.ROLE_AUDIT_ASSISTANT, is_superuser=False).count()
+        ctx['officer_count'] = base.filter(role=User.ROLE_COMPLIANCE_OFFICER, is_superuser=False).count()
         return ctx
 
 
@@ -611,6 +627,61 @@ class RolesPermissionsView(HODOrSuperuserMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        all_users = real_users()
+        ctx['rbac_roles'] = [
+            {
+                'code': User.ROLE_SUPERADMIN,
+                'label': 'Superadmin',
+                'badge_class': 'bg-danger',
+                'user_count': all_users.filter(Q(is_superuser=True) | Q(role=User.ROLE_SUPERADMIN)).distinct().count(),
+                'scope': 'Global (platform-wide, all organizations)',
+                'permissions': [
+                    'Platform Admin Panel, system configuration & GitHub release update checks',
+                    'Provision, approve, suspend, and revoke sessions on Lead Auditor accounts',
+                    'Global forensic Audit Logs & all client organizations (support access)',
+                ],
+                'restrictions': 'None (full system owner)',
+            },
+            {
+                'code': User.ROLE_LEAD_AUDITOR,
+                'label': 'Lead Auditor',
+                'badge_class': 'bg-primary',
+                'user_count': all_users.filter(role=User.ROLE_LEAD_AUDITOR, is_superuser=False).count(),
+                'scope': 'Multi-Organization (all created or assigned client companies)',
+                'permissions': [
+                    'Client Portfolio Hub & workspace switching across client organizations',
+                    'Onboard client companies, assign GRC frameworks & invite team members',
+                    'Full audit/risk/control authority and final sign-off/approval',
+                ],
+                'restrictions': 'No access to Platform Admin, Global Audit Logs, or System Updates',
+            },
+            {
+                'code': User.ROLE_AUDIT_ASSISTANT,
+                'label': 'Audit Assistant',
+                'badge_class': 'bg-info text-dark',
+                'user_count': all_users.filter(role=User.ROLE_AUDIT_ASSISTANT, is_superuser=False).count(),
+                'scope': 'Multi-Organization (assigned client companies only)',
+                'permissions': [
+                    'Switch between explicitly assigned client organizations',
+                    'Preliminary evidence verification, review notes & draft findings',
+                    'Submit audits and findings for Lead Auditor final review',
+                ],
+                'restrictions': 'Cannot create/delete orgs, invite users, delete frameworks/findings, or give final sign-off',
+            },
+            {
+                'code': User.ROLE_COMPLIANCE_OFFICER,
+                'label': 'Compliance Officer',
+                'badge_class': 'bg-secondary',
+                'user_count': all_users.filter(role=User.ROLE_COMPLIANCE_OFFICER, is_superuser=False).count(),
+                'scope': 'Strictly Single-Organization (locked to 1 assigned company)',
+                'permissions': [
+                    'Direct Client Compliance Portal landing (bypasses multi-company hub)',
+                    'Upload evidence, submit policies, mark tasks ready for review & reply to comments',
+                ],
+                'restrictions': 'Zero cross-org visibility; cannot switch orgs, alter scoring, delete findings, or self-approve',
+            },
+        ]
+
         groups = Group.objects.all().prefetch_related('permissions')
         rows = []
         for g in groups:

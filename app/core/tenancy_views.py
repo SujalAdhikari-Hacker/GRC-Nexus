@@ -231,7 +231,7 @@ def switch_organization(request):
     org = get_object_or_404(Organization, pk=org_pk)
     request.session['active_organization_id'] = org.pk
     set_current_organization(org)
-    messages.success(request, f'Active workspace switched to {org.name}.')
+    messages.success(request, f'Active workspace switched to "{org.name}".')
     return redirect(next_url or reverse('core:dashboard'))
 
 

@@ -12,20 +12,54 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div>
-        <h5 class="mb-0">Roles & Permissions</h5>
-        <small class="text-muted">{{ total_groups }} group{{ total_groups|pluralize }} configured via Django Groups</small>
+        <h5 class="mb-0">Roles &amp; Permissions (4-Tier Multi-Tenant RBAC)</h5>
+        <small class="text-muted">Platform-wide access control architecture across client organizations</small>
     </div>
-    {% if user.is_superuser %}
-    <a href="{% url 'admin:auth_group_changelist' %}" class="btn btn-sm btn-outline-dark">Manage in Django admin</a>
+    {% if is_superadmin %}
+    <a href="{% url 'core:platform_dashboard' %}" class="btn btn-sm btn-outline-dark">Manage Auditors &amp; Platform</a>
     {% endif %}
 </div>
 
 <div class="card mb-3">
     <div class="card-body small text-muted">
-        <strong>How roles work:</strong> Groups map 1:1 to job roles. Assign a user to a group, and they inherit that group's permissions. Department scoping (HOD vs regular user) is enforced by the platform's RBAC mixins, independent of Django Groups.
+        <strong>How roles work:</strong> Access is enforced across views, queryset scoping, and PostgreSQL Row-Level Security (RLS) using the 4-tier RBAC roles below. Legacy department permission groups have been retired.
     </div>
 </div>
 
+<div class="row g-3 mb-4">
+    {% for r in rbac_roles %}
+    <div class="col-md-6">
+        <div class="card h-100">
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <div>
+                    <span class="badge {{ r.badge_class }} me-2">{{ r.label }}</span>
+                    <code class="small">{{ r.code }}</code>
+                </div>
+                <span class="badge bg-dark">{{ r.user_count }} user{{ r.user_count|pluralize }}</span>
+            </div>
+            <div class="card-body small">
+                <div class="mb-2"><strong>Scope:</strong> <span class="text-muted">{{ r.scope }}</span></div>
+                <div class="mb-2"><strong>Permissions:</strong>
+                    <ul class="mb-1 ps-3">
+                        {% for item in r.permissions %}<li>{{ item }}</li>{% endfor %}
+                    </ul>
+                </div>
+                {% if r.restrictions %}
+                <div class="text-muted"><strong>Restrictions:</strong> {{ r.restrictions }}</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+{% if rows %}
+<div class="d-flex justify-content-between align-items-center mb-2">
+    <h6 class="mb-0 text-muted">Custom Permission Groups ({{ total_groups }})</h6>
+    {% if user.is_superuser %}
+    <a href="{% url 'admin:auth_group_changelist' %}" class="btn btn-sm btn-outline-secondary">Manage in Django admin</a>
+    {% endif %}
+</div>
 <div class="row g-3">
     {% for row in rows %}
     <div class="col-md-6">
@@ -53,19 +87,7 @@
             </div>
         </div>
     </div>
-    {% empty %}
-        <div class="col-12">
-            <div class="card">
-                <div class="card-body text-center py-5">
-                    <i class="bi bi-shield-lock" style="font-size:3rem; color:var(--text-faint);"></i>
-                    <h6 class="mt-2">No groups configured</h6>
-                    <p class="text-muted small">Create groups in Django admin to define roles.</p>
-                    {% if user.is_superuser %}
-                    <a href="{% url 'admin:auth_group_add' %}" class="btn btn-sm btn-primary">Create a Group</a>
-                    {% endif %}
-                </div>
-            </div>
-        </div>
     {% endfor %}
 </div>
+{% endif %}
 {% endblock %}

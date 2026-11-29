@@ -413,12 +413,28 @@ class OrganisationProfile(models.Model):
 
     @classmethod
     def get(cls, organization=None):
+        from django.db import IntegrityError, connection, transaction
+
         if organization is None:
             from .tenancy import get_current_organization
             organization = get_current_organization()
         if organization is not None:
-            obj, _ = cls.objects.get_or_create(organization=organization)
-            return obj
+            existing = cls.objects.filter(organization=organization).first()
+            if existing is not None:
+                return existing
+            try:
+                with transaction.atomic():
+                    if connection.vendor == 'postgresql':
+                        with connection.cursor() as cursor:
+                            cursor.execute(
+                                "SELECT setval("
+                                "pg_get_serial_sequence('core_organisationprofile', 'id'), "
+                                "COALESCE((SELECT MAX(id) FROM core_organisationprofile), 1), true)"
+                            )
+                    obj, _ = cls.objects.get_or_create(organization=organization)
+                    return obj
+            except IntegrityError:
+                return cls.objects.get(organization=organization)
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
 

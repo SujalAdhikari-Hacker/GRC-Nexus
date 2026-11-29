@@ -11,27 +11,29 @@
 
 {% block content %}
 <div class="row g-3 mb-4">
-    <div class="col-md-4"><div class="stat-card"><div class="value">{{ total_count }}</div><div class="label"><i class="bi bi-people"></i> Total users</div></div></div>
-    <div class="col-md-4"><div class="stat-card"><div class="value">{{ hod_count }}</div><div class="label"><i class="bi bi-person-badge"></i> HODs</div></div></div>
-    <div class="col-md-4"><div class="stat-card"><div class="value">{{ super_count }}</div><div class="label"><i class="bi bi-shield-lock"></i> Superadmins</div></div></div>
+    <div class="col-md-3"><div class="stat-card"><div class="value">{{ total_count }}</div><div class="label"><i class="bi bi-people"></i> Total Users</div></div></div>
+    <div class="col-md-3"><div class="stat-card"><div class="value text-primary">{{ lead_auditor_count }}</div><div class="label"><i class="bi bi-person-badge"></i> Lead Auditors</div></div></div>
+    <div class="col-md-3"><div class="stat-card"><div class="value text-info">{{ assistant_count }}</div><div class="label"><i class="bi bi-person-check"></i> Audit Assistants</div></div></div>
+    <div class="col-md-3"><div class="stat-card"><div class="value">{{ officer_count }}</div><div class="label"><i class="bi bi-building-check"></i> Compliance Officers</div></div></div>
 </div>
 
 <div class="card">
     <div class="card-header bg-white list-toolbar">
         <form method="get" class="list-toolbar-filters">
             <div class="toolbar-search"><input type="text" name="q" class="form-control form-control-sm" placeholder="Search username, email, name..." value="{{ search_query }}"></div>
-            <div class="toolbar-select" style="flex: 0 1 165px;">
+            <div class="toolbar-select" style="flex: 0 1 220px;">
                 <select name="department" class="form-select form-select-sm" aria-label="Department">
                     <option value="">All departments</option>
-                    {% for d in departments %}<option value="{{ d.pk }}" {% if selected_department == d.pk|stringformat:"s" %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
+                    {% for d in departments %}<option value="{{ d.pk }}" {% if selected_department == d.pk|stringformat:"s" %}selected{% endif %}>{{ d.name }}{% if d.organization %} ({{ d.organization.name }}){% endif %}</option>{% endfor %}
                 </select>
             </div>
             <div class="toolbar-select">
                 <select name="role" class="form-select form-select-sm" aria-label="Role">
                     <option value="">All roles</option>
-                    <option value="super" {% if selected_role == 'super' %}selected{% endif %}>Superadmin</option>
-                    <option value="hod" {% if selected_role == 'hod' %}selected{% endif %}>HOD</option>
-                    <option value="user" {% if selected_role == 'user' %}selected{% endif %}>User</option>
+                    <option value="SUPERADMIN" {% if selected_role == 'SUPERADMIN' %}selected{% endif %}>Superadmin</option>
+                    <option value="LEAD_AUDITOR" {% if selected_role == 'LEAD_AUDITOR' %}selected{% endif %}>Lead Auditor</option>
+                    <option value="AUDIT_ASSISTANT" {% if selected_role == 'AUDIT_ASSISTANT' %}selected{% endif %}>Audit Assistant</option>
+                    <option value="COMPLIANCE_OFFICER" {% if selected_role == 'COMPLIANCE_OFFICER' %}selected{% endif %}>Compliance Officer</option>
                 </select>
             </div>
             <div class="toolbar-btn"><button class="btn btn-sm btn-dark">Filter</button></div>
@@ -44,50 +46,55 @@
     </div>
 
     <div class="table-responsive">
-        <table class="table mb-0 align-middle">
+        <table class="table table-sm mb-0 align-middle">
             <thead class="table-light">
                 <tr>
                     <th scope="col">Username</th>
                     <th scope="col">Name</th>
                     <th scope="col">Email</th>
-                    <th scope="col">Department</th>
+                    <th scope="col">Organizations</th>
                     <th scope="col" class="text-center">Role</th>
-                    <th scope="col">Groups</th>
                     <th scope="col" class="text-center">Active</th>
-                    {% if user.is_superuser %}<th scope="col"></th>{% endif %}
+                    {% if user.is_superuser %}<th scope="col" class="text-end">Actions</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
             {% for u in users %}
                 <tr>
                     <td class="text-nowrap"><strong>{{ u.username }}</strong></td>
-                    <td>{{ u.get_full_name|default:"—" }}</td>
-                    <td><small title="{{ u.email }}">{{ u.email|default:"—"|truncatechars:26 }}</small></td>
-                    <td>{% if u.department %}{{ u.department.name }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
-                    <td class="text-center">
-                        {% if u.is_superuser %}<span class="badge bg-danger">Superadmin</span>
-                        {% elif u.is_hod %}<span class="badge bg-info text-dark">HOD</span>
-                        {% else %}<span class="badge bg-secondary">User</span>{% endif %}
-                    </td>
+                    <td class="text-nowrap">{{ u.get_full_name|default:"—" }}</td>
+                    <td><small title="{{ u.email }}">{{ u.email|default:"—"|truncatechars:22 }}</small></td>
                     <td>
-                        {% for g in u.groups.all %}<span class="badge bg-dark me-1">{{ g.name }}</span>{% empty %}<span class="text-muted small">—</span>{% endfor %}
+                        {% for m in u.organization_memberships.all %}
+                            <span class="badge bg-light text-dark border me-1 mb-1">{{ m.organization.name|truncatechars:20 }}</span>
+                        {% empty %}
+                            <span class="text-muted small">{% if u.is_superadmin %}Global Platform{% else %}—{% endif %}</span>
+                        {% endfor %}
+                    </td>
+                    <td class="text-center text-nowrap">
+                        {% if u.is_superadmin %}<span class="badge bg-danger">Superadmin</span>
+                        {% elif u.is_lead_auditor %}<span class="badge bg-primary">Lead Auditor</span>
+                        {% elif u.is_audit_assistant %}<span class="badge bg-info text-dark">Audit Assistant</span>
+                        {% else %}<span class="badge bg-secondary">Compliance Officer</span>{% endif %}
                     </td>
                     <td class="text-center">
-                        {% if u.is_active %}<i class="bi bi-check-circle-fill text-token-success"></i>
-                        {% else %}<i class="bi bi-x-circle-fill text-danger"></i>{% endif %}
+                        {% if u.is_active %}<i class="bi bi-check-circle-fill text-token-success" title="Active"></i>
+                        {% else %}<i class="bi bi-x-circle-fill text-danger" title="Suspended / Inactive"></i>{% endif %}
                     </td>
                     {% if user.is_superuser %}
                     <td class="text-end text-nowrap">
-                        <form method="post" action="{% url 'core:user_revoke_sessions' u.pk %}" class="d-inline">
-                            {% csrf_token %}
-                            <button type="submit" class="btn btn-sm btn-outline-danger me-1" title="Sign out all active devices for {{ u.username }}" aria-label="Sign out all active devices for {{ u.username }}"><i class="bi bi-box-arrow-right"></i> Revoke</button>
-                        </form>
-                        <a href="{% url 'core:user_update' u.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
+                        <div class="d-inline-flex gap-1">
+                            <form method="post" action="{% url 'core:user_revoke_sessions' u.pk %}" class="m-0">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" title="Sign out all active devices for {{ u.username }}" aria-label="Sign out all active devices for {{ u.username }}"><i class="bi bi-box-arrow-right"></i></button>
+                            </form>
+                            <a href="{% url 'core:user_update' u.pk %}" class="btn btn-sm btn-outline-dark py-0 px-2">Edit</a>
+                        </div>
                     </td>
                     {% endif %}
                 </tr>
             {% empty %}
-                <tr><td colspan="{% if user.is_superuser %}8{% else %}7{% endif %}" class="text-center text-muted py-4">No users match your filters.</td></tr>
+                <tr><td colspan="{% if user.is_superuser %}7{% else %}6{% endif %}" class="text-center text-muted py-4">No users match your filters.</td></tr>
             {% endfor %}
             </tbody>
         </table>
