@@ -223,8 +223,19 @@ def tenant_context(request):
     """Expose active client organization and 4-tier RBAC flags to every template."""
     user = getattr(request, 'user', None)
     is_auth = user is not None and getattr(user, 'is_authenticated', False)
+    active_org = getattr(request, 'organization', None)
+    is_comp_officer = False
+    if is_auth and getattr(user, 'is_compliance_officer', False):
+        if active_org is not None:
+            is_comp_officer = True
+        else:
+            try:
+                from core.mixins import _is_tenant_compliance_officer
+                is_comp_officer = _is_tenant_compliance_officer(user)
+            except Exception:
+                is_comp_officer = False
     return {
-        'active_organization': getattr(request, 'organization', None),
+        'active_organization': active_org,
         'accessible_organizations': getattr(request, 'accessible_organizations', []),
         'can_switch_organizations': bool(
             is_auth and getattr(user, 'can_switch_organizations', False)
@@ -232,8 +243,6 @@ def tenant_context(request):
         'is_superadmin': bool(is_auth and getattr(user, 'is_superadmin', False)),
         'is_lead_auditor': bool(is_auth and getattr(user, 'is_lead_auditor', False)),
         'is_audit_assistant': bool(is_auth and getattr(user, 'is_audit_assistant', False)),
-        'is_compliance_officer': bool(
-            is_auth and getattr(user, 'is_compliance_officer', False)
-        ),
+        'is_compliance_officer': is_comp_officer,
         'can_final_approve': bool(is_auth and getattr(user, 'can_final_approve', False)),
     }

@@ -189,7 +189,8 @@ class RLSMiddleware:
         try:
             return self.get_response(request)
         finally:
-            self._set_context('on', '', '', 'off', '')
+            if not connection.needs_rollback:
+                self._set_context('on', '', '', 'off', '')
 
 
 # ---------------------------------------------------------------------------

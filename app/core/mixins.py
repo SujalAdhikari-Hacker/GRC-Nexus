@@ -514,6 +514,18 @@ class FinalApprovalMixin(LoginRequiredMixin, UserPassesTestMixin):
         return user.is_authenticated and getattr(user, 'can_final_approve', False)
 
 
+class TenantAuditorWriteMixin(LoginRequiredMixin, UserPassesTestMixin):
+    """Allow auditors, superadmins, and legacy non-tenant users; block tenant Compliance Officers."""
+
+    def test_func(self):
+        user = self.request.user
+        if not user.is_authenticated:
+            return False
+        if _is_tenant_compliance_officer(user):
+            return False
+        return True
+
+
 class DepartmentPinnedMixin:
     """Keep a record's owning organization & department under the server's control."""
 

@@ -36,10 +36,12 @@ EXCLUDED_TABLES = {
     'core_historicaluser',
     'organizations',
     'core_historicalorganization',
+    'organizations_assigned_frameworks',
     'organization_members',
     'core_historicalorganizationmember',
     'core_department',
     'core_historicaldepartment',
+    'core_auditlog',
     'policies_policy_applies_to_departments',
 }
 
@@ -238,6 +240,13 @@ def build_statements(connection=None):
 
     for table in sorted(tables):
         if table in EXCLUDED_TABLES:
+            if table != 'core_auditlog':
+                statements.extend([
+                    f'DROP POLICY IF EXISTS {POLICY_NAME} ON "{table}"',
+                    f'DROP POLICY IF EXISTS {OVERSIGHT_POLICY_NAME} ON "{table}"',
+                    f'ALTER TABLE "{table}" NO FORCE ROW LEVEL SECURITY',
+                    f'ALTER TABLE "{table}" DISABLE ROW LEVEL SECURITY',
+                ])
             continue
         table_columns = columns.get(table, set())
         expression = _expression(table, table_columns)
@@ -270,6 +279,8 @@ def build_statements(connection=None):
         statements.extend([
             'ALTER TABLE "core_auditlog" ENABLE ROW LEVEL SECURITY',
             'ALTER TABLE "core_auditlog" FORCE ROW LEVEL SECURITY',
+            f'DROP POLICY IF EXISTS {POLICY_NAME} ON "core_auditlog"',
+            f'DROP POLICY IF EXISTS {OVERSIGHT_POLICY_NAME} ON "core_auditlog"',
             'DROP POLICY IF EXISTS grc_auditlog_insert ON "core_auditlog"',
             'DROP POLICY IF EXISTS grc_auditlog_super_read ON "core_auditlog"',
             'CREATE POLICY grc_auditlog_insert ON "core_auditlog" FOR INSERT WITH CHECK (true)',
