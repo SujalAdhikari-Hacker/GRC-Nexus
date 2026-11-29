@@ -191,13 +191,24 @@ def user_can_change(user, obj, field='owner_dept'):
 
 
 def exclude_anonymous_user_from_form(form, user=None):
-    """Strip AnonymousUser and (for non-superusers) scope User pickers to their dept."""
+    """Strip AnonymousUser and scope User pickers for non-superusers / approvers."""
     from .models import User, real_users
 
     for name, field in form.fields.items():
         if isinstance(field, forms.ModelChoiceField) and field.queryset is not None:
             if field.queryset.model is User:
                 qs = real_users(field.queryset)
+                instance = getattr(form, 'instance', None)
+                current_pk = (
+                    getattr(instance, f'{name}_id', None)
+                    if getattr(instance, 'pk', None)
+                    else None
+                )
+                if name in ('approved_by', 'approver'):
+                    approver_q = Q(is_hod=True) | Q(is_superuser=True)
+                    if current_pk:
+                        approver_q |= Q(pk=current_pk)
+                    qs = qs.filter(approver_q)
                 if (
                     user is not None
                     and getattr(user, 'is_authenticated', False)
@@ -207,12 +218,6 @@ def exclude_anonymous_user_from_form(form, user=None):
                         Q(department_id=user.department_id)
                         if getattr(user, 'department_id', None)
                         else Q(pk__in=[])
-                    )
-                    instance = getattr(form, 'instance', None)
-                    current_pk = (
-                        getattr(instance, f'{name}_id', None)
-                        if getattr(instance, 'pk', None)
-                        else None
                     )
                     if current_pk:
                         dept_q |= Q(pk=current_pk)

@@ -21,18 +21,30 @@ Details:
 """
 from django import forms  # noqa: F401 - kept for future filter forms
 from django.core.paginator import Paginator  # noqa: F401
+from django.db.models import Q
 from django.utils import timezone
 from django.views.generic import ListView
 
 from .input_validation import choice, search_query
 
-from core.mixins import HODOrSuperuserMixin
+from core.mixins import (
+    HODOrSuperuserMixin,
+    _granted_pks,
+    scope_queryset,
+    user_has_org_read,
+)
 
 import simple_history.models as _shm
 
 _PREVIEW_ROWS = 40
 _ROW_BUDGET = 150
-_EXCLUDED = {'core_notification', 'core_userpreference', 'core_organisationprofile'}
+_EXCLUDED = {
+    'core_notification',
+    'core_userpreference',
+    'core_organisationprofile',
+    'core_emailsettings',
+    'core_usermfa',
+}
 
 
 def _historical_model(model):
@@ -54,6 +66,45 @@ def source_models():
             continue
         out.append(model)
     return sorted(out, key=lambda m: m._meta.verbose_name_plural.lower())
+
+
+def _scope_history_queryset(model, hist, user):
+    """Limit history rows to records the viewer is allowed to see."""
+    if user.is_superuser or user_has_org_read(user):
+        return hist.objects.all()
+    dept_id = getattr(user, 'department_id', None)
+    if not dept_id:
+        return hist.objects.none()
+
+    field_names = {f.name for f in model._meta.fields}
+    if 'owner_dept' in field_names:
+        cond = Q(owner_dept_id=dept_id)
+        if 'is_shared' in field_names:
+            cond |= Q(is_shared=True)
+        granted = _granted_pks(model, user)
+        if granted:
+            cond |= Q(id__in=granted)
+        return hist.objects.filter(cond)
+
+    if model._meta.label_lower == 'core.user' or 'department' in field_names:
+        return hist.objects.filter(department_id=dept_id)
+    if model._meta.label_lower == 'core.department':
+        return hist.objects.filter(id=dept_id)
+
+    for f in model._meta.fields:
+        if f.is_relation and f.many_to_one and hasattr(f.related_model, 'owner_dept'):
+            parent = f.related_model
+            allowed_ids = set(
+                scope_queryset(parent.objects.all(), user).values_list('pk', flat=True)
+            )
+            allowed_ids.update(
+                parent.history.filter(owner_dept_id=dept_id).values_list('id', flat=True)
+            )
+            if not allowed_ids:
+                return hist.objects.none()
+            return hist.objects.filter(**{f'{f.name}_id__in': allowed_ids})
+
+    return hist.objects.all()
 
 
 class HistoryListView(HODOrSuperuserMixin, ListView):
@@ -82,9 +133,7 @@ class HistoryListView(HODOrSuperuserMixin, ListView):
 
     def get_queryset(self):
         """Merged, most-recent history rows across the tracked models."""
-        objects = _shm.registered_models
-
-        wanted = objects.values()
+        wanted = source_models()
         if self.selected:
             wanted = [
                 m for m in wanted
@@ -103,7 +152,11 @@ class HistoryListView(HODOrSuperuserMixin, ListView):
             else:
                 row_budget = _ROW_BUDGET
             fks = _fk_names(hist)
-            qs = hist.objects.filter(history_date__gte=cutoff).select_related(*fks)
+            qs = (
+                _scope_history_queryset(model, hist, self.request.user)
+                .filter(history_date__gte=cutoff)
+                .select_related(*fks)
+            )
             if self.record_type in ('+', '~', '-'):
                 qs = qs.filter(history_type=self.record_type)
 

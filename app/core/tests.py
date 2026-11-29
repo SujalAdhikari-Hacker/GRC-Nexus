@@ -3139,3 +3139,142 @@ class Phase1AuditFixesTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'missing from storage')
         self.assertNotContains(resp, 'Download attachment')
+
+
+class Phase2SecurityFixesTests(TestCase):
+    """Regressions for Phase 2 isolation, directory privacy, and approver scoping."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from django.contrib.auth.models import Group
+
+        cls.dept_a = Department.objects.create(name='Sec Dept A')
+        cls.dept_b = Department.objects.create(name='Sec Dept B')
+        cls.dept_audit = Department.objects.create(
+            name='Internal Audit P2', has_org_read_oversight=True,
+        )
+        cls.super_group, _ = Group.objects.get_or_create(name='SuperUser')
+        cls.hod_group, _ = Group.objects.get_or_create(name='HOD')
+        cls.staff_group, _ = Group.objects.get_or_create(name='Standard Staff')
+
+        cls.admin = User.objects.create_superuser(
+            'p2_admin', 'p2a@example.com', 'pw',
+        )
+        cls.hod_a = User.objects.create_user(
+            'p2_hod_a', 'p2ha@example.com', 'pw',
+            department=cls.dept_a, is_hod=True,
+        )
+        cls.hod_a.groups.add(cls.hod_group)
+        cls.staff_a = User.objects.create_user(
+            'p2_staff_a', 'p2sa@example.com', 'pw',
+            department=cls.dept_a, is_hod=False,
+        )
+        cls.staff_a.groups.add(cls.staff_group)
+        cls.hod_b = User.objects.create_user(
+            'p2_hod_b', 'p2hb@example.com', 'pw',
+            department=cls.dept_b, is_hod=True,
+        )
+        cls.audit_hod = User.objects.create_user(
+            'p2_audit', 'p2aud@example.com', 'pw',
+            department=cls.dept_audit, is_hod=True,
+        )
+
+    def test_history_list_excludes_metadata_and_other_departments(self):
+        from core.notifications import Notification
+        from assets.models import Asset, AssetCategory
+
+        cat, _ = AssetCategory.objects.get_or_create(name='Server')
+        Asset.objects.create(
+            asset_id='AST-P2-A', name='Dept A Secret Server',
+            category=cat, owner_dept=self.dept_a,
+        )
+        Asset.objects.create(
+            asset_id='AST-P2-B', name='Dept B Secret Server',
+            category=cat, owner_dept=self.dept_b,
+        )
+        Notification.objects.create(
+            recipient=self.hod_b, owner_dept=self.dept_b,
+            kind='ticket_assigned', title='Private Ping For B',
+        )
+
+        self.client.force_login(self.hod_a)
+        resp = self.client.get(reverse('core:history'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Dept A Secret Server')
+        self.assertNotContains(resp, 'Dept B Secret Server')
+        self.assertNotContains(resp, 'Private Ping For B')
+
+        self.client.force_login(self.audit_hod)
+        resp = self.client.get(reverse('core:history'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Dept A Secret Server')
+        self.assertContains(resp, 'Dept B Secret Server')
+        self.assertNotContains(resp, 'Private Ping For B')
+
+    def test_department_list_and_user_filter_scoped_for_single_dept_hod(self):
+        self.client.force_login(self.hod_a)
+        dept_resp = self.client.get(reverse('core:departments_list'))
+        self.assertEqual(dept_resp.status_code, 200)
+        self.assertContains(dept_resp, 'Sec Dept A')
+        self.assertNotContains(dept_resp, 'Sec Dept B')
+
+        user_resp = self.client.get(reverse('core:users_list'))
+        self.assertEqual(user_resp.status_code, 200)
+        dept_pks = list(user_resp.context['departments'].values_list('pk', flat=True))
+        self.assertEqual(dept_pks, [self.dept_a.pk])
+
+        self.client.force_login(self.audit_hod)
+        audit_dept_resp = self.client.get(reverse('core:departments_list'))
+        self.assertContains(audit_dept_resp, 'Sec Dept A')
+        self.assertContains(audit_dept_resp, 'Sec Dept B')
+
+    def test_shareable_users_and_groups_exclude_superusers_and_self(self):
+        from core.templatetags.permissions_tags import shareable_groups, shareable_users
+
+        users = list(shareable_users(self.hod_a))
+        self.assertNotIn(self.admin, users)
+        self.assertNotIn(self.hod_a, users)
+        self.assertIn(self.staff_a, users)
+
+        groups = list(shareable_groups())
+        self.assertNotIn(self.super_group, groups)
+        self.assertIn(self.hod_group, groups)
+
+    def test_approver_fields_exclude_non_hod_standard_staff(self):
+        from core.mixins import exclude_anonymous_user_from_form
+        from risks.forms import RiskExceptionForm, RiskForm
+
+        r_form = exclude_anonymous_user_from_form(RiskForm(), user=self.hod_a)
+        approver_pks = set(r_form.fields['approved_by'].queryset.values_list('pk', flat=True))
+        self.assertIn(self.hod_a.pk, approver_pks)
+        self.assertNotIn(self.staff_a.pk, approver_pks)
+        self.assertNotIn(self.hod_b.pk, approver_pks)
+
+        e_form = exclude_anonymous_user_from_form(RiskExceptionForm(), user=self.hod_a)
+        exc_pks = set(e_form.fields['approver'].queryset.values_list('pk', flat=True))
+        self.assertIn(self.hod_a.pk, exc_pks)
+        self.assertNotIn(self.staff_a.pk, exc_pks)
+
+    def test_settings_hides_smtp_host_and_port_from_non_superusers(self):
+        from core.settings_model import EmailSettings
+
+        EmailSettings.objects.update_or_create(
+            pk=1,
+            defaults={
+                'is_enabled': True,
+                'host': 'smtp.internal-secret.corp',
+                'port': 2525,
+                'security': 'tls',
+            },
+        )
+        self.client.force_login(self.hod_a)
+        resp = self.client.get(reverse('core:settings'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotContains(resp, 'smtp.internal-secret.corp')
+        self.assertNotContains(resp, '2525')
+
+        self.client.force_login(self.admin)
+        admin_resp = self.client.get(reverse('core:settings'))
+        self.assertEqual(admin_resp.status_code, 200)
+        self.assertContains(admin_resp, 'smtp.internal-secret.corp')
+        self.assertContains(admin_resp, '2525')

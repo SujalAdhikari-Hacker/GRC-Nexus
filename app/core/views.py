@@ -15,7 +15,12 @@ from audits.models import ActionItem
 from controls.models import Control
 from core.correlation import get_framework_coverage
 from core.dashboard_data import compute_trends
-from core.mixins import HODOrSuperuserMixin, SuperuserOnlyMixin, scope_queryset
+from core.mixins import (
+    HODOrSuperuserMixin,
+    SuperuserOnlyMixin,
+    scope_queryset,
+    user_has_org_read,
+)
 from frameworks.models import Framework
 from policies.models import Policy, PolicyAttestation
 from risks.models import Risk, RiskException
@@ -447,7 +452,13 @@ class UserListView(HODOrSuperuserMixin, ListView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         base = scope_queryset(real_users(), self.request.user, field='department')
-        ctx['departments'] = Department.objects.all()
+        user = self.request.user
+        if user.is_superuser or user_has_org_read(user):
+            ctx['departments'] = Department.objects.all()
+        elif getattr(user, 'department_id', None):
+            ctx['departments'] = Department.objects.filter(pk=user.department_id)
+        else:
+            ctx['departments'] = Department.objects.none()
         ctx['search_query'] = self.request.GET.get('q', '')
         ctx['selected_department'] = self.request.GET.get('department', '')
         ctx['selected_role'] = self.request.GET.get('role', '')
@@ -476,16 +487,26 @@ class DepartmentListView(HODOrSuperuserMixin, ListView):
     template_name = 'core/departments_list.html'
     context_object_name = 'departments'
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        if user.is_superuser or user_has_org_read(user):
+            return qs
+        if getattr(user, 'department_id', None):
+            return qs.filter(pk=user.department_id)
+        return qs.none()
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        user = self.request.user
         rows = []
         for d in self.object_list:
             rows.append({
                 'dept': d,
-                'user_count': real_users(d.users).count(),
-                'asset_count': d.assets.count(),
-                'risk_count': d.risks.count(),
-                'control_count': d.controls.count(),
+                'user_count': scope_queryset(real_users(d.users), user, field='department').count(),
+                'asset_count': scope_queryset(d.assets.all(), user).count(),
+                'risk_count': scope_queryset(d.risks.all(), user).count(),
+                'control_count': scope_queryset(d.controls.all(), user).count(),
                 'hod': d.users.filter(is_hod=True).first(),
             })
         ctx['rows'] = rows

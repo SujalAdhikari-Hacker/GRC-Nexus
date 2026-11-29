@@ -90,6 +90,19 @@ def describe():
     return f'Fallback backend: {backend}'
 
 
+def describe_for_user(user):
+    """Return delivery mode summary without exposing internal SMTP host/port to non-superusers."""
+    if getattr(user, 'is_superuser', False):
+        return describe()
+    cfg = get_email_settings()
+    if cfg and cfg.is_enabled and cfg.host:
+        return f'Outbound SMTP email configured ({cfg.get_security_display()})'
+    backend = settings.EMAIL_BACKEND
+    if backend.endswith('console.EmailBackend'):
+        return 'Console backend (outbound mail not externally routed)'
+    return 'Configured by system administrator'
+
+
 def _pref_flag(kind):
     if kind.startswith('ticket_'):
         return 'email_on_ticket_assigned'

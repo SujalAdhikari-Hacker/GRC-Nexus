@@ -47,7 +47,7 @@
         <label class="form-label small mb-1" for="shareUser">Share with a user</label>
         <select name="principal_id" id="shareUser" class="form-select form-select-sm" required>
           <option value="">Choose a user…</option>
-          {% shareable_users as users %}
+          {% shareable_users user as users %}
           {% for u in users %}
             <option value="{{ u.pk }}">{{ u.get_full_name|default:u.username }}{% if u.department %} · {{ u.department.name }}{% endif %}</option>
           {% endfor %}

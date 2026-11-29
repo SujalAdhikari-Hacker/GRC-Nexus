@@ -12,7 +12,7 @@ from .middleware import session_timeouts_for_user
 from .models import OrganisationProfile
 from .settings_model import UserPreference
 from .settings_forms import UserPreferenceForm
-from .email_config import describe
+from .email_config import describe_for_user
 
 
 @login_required
@@ -47,7 +47,7 @@ def settings_view(request):
         'today_preview': timezone.localdate(),
         'user_timezone': timezone.get_current_timezone(),
         'server_timezone': timezone.get_default_timezone(),
-        'email_status': describe(),
+        'email_status': describe_for_user(request.user),
         'org_profile': OrganisationProfile.get() if request.user.is_superuser else None,
         'session_idle_minutes': idle_secs // 60,
         'session_absolute_hours': abs_secs // 3600,

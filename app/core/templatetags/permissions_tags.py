@@ -36,18 +36,21 @@ def share_perm_choices():
 
 
 @register.simple_tag
-def shareable_users():
-    """Active users who can be granted access to a record."""
+def shareable_users(viewer=None):
+    """Active non-superuser accounts that can be granted access to a record."""
     from core.models import real_users
 
-    return real_users().filter(is_active=True).order_by('username')
+    qs = real_users().filter(is_active=True, is_superuser=False)
+    if viewer is not None and getattr(viewer, 'pk', None):
+        qs = qs.exclude(pk=viewer.pk)
+    return qs.order_by('username')
 
 
 @register.simple_tag
 def shareable_groups():
     from django.contrib.auth.models import Group
 
-    return Group.objects.all().order_by('name')
+    return Group.objects.exclude(name__iexact='SuperUser').order_by('name')
 
 
 @register.filter
