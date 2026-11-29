@@ -191,38 +191,70 @@ def user_can_change(user, obj, field='owner_dept'):
 
 
 def exclude_anonymous_user_from_form(form, user=None):
-    """Strip AnonymousUser and scope User pickers for non-superusers / approvers."""
-    from .models import User, real_users
+    """Strip AnonymousUser and scope User/Department/dept-owned pickers for non-superusers."""
+    from .models import Department, User, real_users
 
     for name, field in form.fields.items():
-        if isinstance(field, forms.ModelChoiceField) and field.queryset is not None:
-            if field.queryset.model is User:
-                qs = real_users(field.queryset)
-                instance = getattr(form, 'instance', None)
-                current_pk = (
-                    getattr(instance, f'{name}_id', None)
-                    if getattr(instance, 'pk', None)
-                    else None
+        if not (isinstance(field, forms.ModelChoiceField) and field.queryset is not None):
+            continue
+        model = field.queryset.model
+        is_m2m = isinstance(field, forms.ModelMultipleChoiceField)
+        instance = getattr(form, 'instance', None)
+
+        if getattr(instance, 'pk', None) and hasattr(instance, name):
+            if is_m2m:
+                current_pks = list(getattr(instance, name).values_list('pk', flat=True))
+            else:
+                pk = getattr(instance, f'{name}_id', None)
+                current_pks = [pk] if pk is not None else []
+        else:
+            current_pks = []
+
+        if model is User:
+            qs = real_users(field.queryset)
+            if name in ('approved_by', 'approver'):
+                approver_q = Q(is_hod=True) | Q(is_superuser=True)
+                if current_pks:
+                    approver_q |= Q(pk__in=current_pks)
+                qs = qs.filter(approver_q)
+            if (
+                user is not None
+                and getattr(user, 'is_authenticated', False)
+                and not user.is_superuser
+            ):
+                dept_q = (
+                    Q(department_id=user.department_id)
+                    if getattr(user, 'department_id', None)
+                    else Q(pk__in=[])
                 )
-                if name in ('approved_by', 'approver'):
-                    approver_q = Q(is_hod=True) | Q(is_superuser=True)
-                    if current_pk:
-                        approver_q |= Q(pk=current_pk)
-                    qs = qs.filter(approver_q)
-                if (
-                    user is not None
-                    and getattr(user, 'is_authenticated', False)
-                    and not user.is_superuser
-                ):
-                    dept_q = (
-                        Q(department_id=user.department_id)
-                        if getattr(user, 'department_id', None)
-                        else Q(pk__in=[])
-                    )
-                    if current_pk:
-                        dept_q |= Q(pk=current_pk)
-                    qs = qs.filter(dept_q)
-                field.queryset = qs
+                if current_pks:
+                    dept_q |= Q(pk__in=current_pks)
+                qs = qs.filter(dept_q)
+            field.queryset = qs
+        elif (
+            model is Department
+            and user is not None
+            and getattr(user, 'is_authenticated', False)
+            and not user.is_superuser
+        ):
+            dept_q = (
+                Q(pk=user.department_id)
+                if getattr(user, 'department_id', None)
+                else Q(pk__in=[])
+            )
+            if current_pks:
+                dept_q |= Q(pk__in=current_pks)
+            field.queryset = field.queryset.filter(dept_q)
+        elif (
+            hasattr(model, 'owner_dept')
+            and user is not None
+            and getattr(user, 'is_authenticated', False)
+            and not user.is_superuser
+        ):
+            scoped = scope_queryset(field.queryset, user)
+            if current_pks:
+                scoped = (scoped | field.queryset.filter(pk__in=current_pks)).distinct()
+            field.queryset = scoped
     return form
 
 

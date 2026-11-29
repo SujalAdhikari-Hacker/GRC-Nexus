@@ -479,7 +479,16 @@ class UserUpdateView(SuperuserOnlyMixin, UpdateView):
     model = User
     form_class = CustomUserChangeForm
     template_name = 'core/user_form.html'
+    context_object_name = 'edited_user'
     success_url = reverse_lazy('core:users_list')
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        if 'password_form' not in ctx and getattr(self, 'object', None):
+            from django.contrib.auth.forms import SetPasswordForm
+
+            ctx['password_form'] = SetPasswordForm(self.object)
+        return ctx
 
 
 class DepartmentListView(HODOrSuperuserMixin, ListView):

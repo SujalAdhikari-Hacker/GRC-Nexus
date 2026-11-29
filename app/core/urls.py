@@ -1,6 +1,6 @@
 from django.urls import path, re_path
 from .settings_views import settings_view, send_test_email, send_board_report_now, set_theme_preference
-from .auth_views import sign_out_all_devices, revoke_user_sessions
+from .auth_views import sign_out_all_devices, revoke_user_sessions, user_reset_password
 from .email_views import EmailSettingsView, SendSMTPTestView
 from .media import download_media
 from .object_views import share_object, saved_view_save, saved_view_delete
@@ -38,6 +38,7 @@ urlpatterns = [
     path('admin-ui/users/', UserListView.as_view(), name='users_list'),
     path('admin-ui/users/new/', UserCreateView.as_view(), name='user_create'),
     path('admin-ui/users/<int:pk>/edit/', UserUpdateView.as_view(), name='user_update'),
+    path('admin-ui/users/<int:pk>/reset-password/', user_reset_password, name='user_reset_password'),
     path('admin-ui/users/<int:pk>/revoke-sessions/', revoke_user_sessions, name='user_revoke_sessions'),
 
     path('admin-ui/departments/', DepartmentListView.as_view(), name='departments_list'),

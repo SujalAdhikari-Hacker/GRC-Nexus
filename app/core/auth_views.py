@@ -3,10 +3,10 @@ from django import forms
 from django.conf import settings
 from django.contrib import auth, messages
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.forms import PasswordChangeForm
+from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
 from django.contrib.auth.views import PasswordChangeView
 from django.core.exceptions import PermissionDenied
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.views.decorators.http import require_POST
 
@@ -74,3 +74,33 @@ def revoke_user_sessions(request, pk):
         f'All active sessions for {target.username} have been revoked.',
     )
     return redirect('core:users_list')
+
+
+@login_required
+@require_POST
+def user_reset_password(request, pk):
+    """Superuser-only: set a new password for an existing user in-app."""
+    if not request.user.is_superuser:
+        raise PermissionDenied('Only superadmins can reset another user\'s password.')
+    target = get_object_or_404(real_users(), pk=pk)
+    pw_form = SetPasswordForm(target, request.POST)
+    if pw_form.is_valid():
+        pw_form.save()
+        if request.POST.get('must_change_password'):
+            target.must_change_password = True
+            target.save(update_fields=['must_change_password'])
+        if target.pk == request.user.pk:
+            auth.update_session_auth_hash(request, target)
+        else:
+            target.revoke_sessions()
+        messages.success(request, f'Password reset for {target.username}.')
+        return redirect('core:user_update', pk=target.pk)
+
+    from .forms import CustomUserChangeForm
+
+    messages.error(request, 'Could not reset password. Please fix the errors below.')
+    return render(request, 'core/user_form.html', {
+        'form': CustomUserChangeForm(instance=target),
+        'edited_user': target,
+        'password_form': pw_form,
+    })

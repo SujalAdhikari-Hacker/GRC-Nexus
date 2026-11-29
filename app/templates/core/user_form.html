@@ -39,9 +39,41 @@
                 <p><strong>HOD</strong> — Head of Department. Can manage their department's Risk Appetite.</p>
                 <p><strong>Superadmin</strong> — Full access to all data and settings.</p>
                 <p><strong>Groups</strong> — Django permission groups. Assign roles here.</p>
-                <p class="mb-0"><strong>Password</strong> — New users get a password prompt. To change a password, use Django admin.</p>
+                <p class="mb-0"><strong>Password</strong> — Use the Reset Password panel below to set a new password for an existing user.</p>
             </div>
         </div>
+        {% if form.instance.pk and password_form %}
+        <div class="card mt-3">
+            <div class="card-header bg-white"><strong>Reset password</strong></div>
+            <div class="card-body">
+                <form method="post" action="{% url 'core:user_reset_password' form.instance.pk %}">
+                    {% csrf_token %}
+                    {% if password_form.non_field_errors %}
+                        <div class="alert alert-danger py-2 small">{{ password_form.non_field_errors }}</div>
+                    {% endif %}
+                    <div class="mb-2">
+                        <label class="form-label" for="{{ password_form.new_password1.id_for_label }}">New password</label>
+                        {{ password_form.new_password1 }}
+                        {% if password_form.new_password1.errors %}
+                            <div class="text-danger small">{{ password_form.new_password1.errors|join:", " }}</div>
+                        {% endif %}
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label" for="{{ password_form.new_password2.id_for_label }}">Confirm password</label>
+                        {{ password_form.new_password2 }}
+                        {% if password_form.new_password2.errors %}
+                            <div class="text-danger small">{{ password_form.new_password2.errors|join:", " }}</div>
+                        {% endif %}
+                    </div>
+                    <div class="form-check mb-3">
+                        <input type="checkbox" class="form-check-input" id="id_must_change_password" name="must_change_password" value="1">
+                        <label class="form-check-label small" for="id_must_change_password">Require password change on next sign-in</label>
+                    </div>
+                    <button type="submit" class="btn btn-outline-danger btn-sm">Reset Password</button>
+                </form>
+            </div>
+        </div>
+        {% endif %}
     </div>
 </div>
 

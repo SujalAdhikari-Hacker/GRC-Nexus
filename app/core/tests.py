@@ -3278,3 +3278,98 @@ class Phase2SecurityFixesTests(TestCase):
         self.assertEqual(admin_resp.status_code, 200)
         self.assertContains(admin_resp, 'smtp.internal-secret.corp')
         self.assertContains(admin_resp, '2525')
+
+
+class Phase2FormAndUserAdminTests(TestCase):
+    """Regressions for UserUpdateView context, in-app password reset, and form scoping."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.dept_a = Department.objects.create(name='Form Dept A')
+        cls.dept_b = Department.objects.create(name='Form Dept B')
+        cls.admin = User.objects.create_superuser('p2_uadmin', 'ua@example.com', 'AdminPass123!')
+        cls.hod_a = User.objects.create_user(
+            'p2_fhod_a', 'fha@example.com', 'HodPass123!',
+            department=cls.dept_a, is_hod=True,
+        )
+        cls.staff_a = User.objects.create_user(
+            'p2_fstaff_a', 'fsa@example.com', 'StaffPass123!',
+            department=cls.dept_a, is_hod=False,
+        )
+        cls.staff_b = User.objects.create_user(
+            'p2_fstaff_b', 'fsb@example.com', 'StaffBPass123!',
+            department=cls.dept_b, is_hod=False,
+        )
+
+    def test_user_update_view_does_not_clobber_request_user(self):
+        self.client.force_login(self.admin)
+        resp = self.client.get(reverse('core:user_update', args=[self.staff_a.pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['user'], self.admin)
+        self.assertEqual(resp.context['edited_user'], self.staff_a)
+
+    def test_superuser_can_reset_password_in_app_and_non_superuser_forbidden(self):
+        self.client.force_login(self.hod_a)
+        forb = self.client.post(
+            reverse('core:user_reset_password', args=[self.staff_a.pk]),
+            {'new_password1': 'NewStr0ng!Pass1', 'new_password2': 'NewStr0ng!Pass1'},
+        )
+        self.assertEqual(forb.status_code, 403)
+
+        self.client.force_login(self.admin)
+        resp = self.client.post(
+            reverse('core:user_reset_password', args=[self.staff_a.pk]),
+            {
+                'new_password1': 'NewStr0ng!Pass1',
+                'new_password2': 'NewStr0ng!Pass1',
+                'must_change_password': '1',
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.staff_a.refresh_from_db()
+        self.assertTrue(self.staff_a.check_password('NewStr0ng!Pass1'))
+        self.assertTrue(self.staff_a.must_change_password)
+
+        bad = self.client.post(
+            reverse('core:user_reset_password', args=[self.staff_a.pk]),
+            {'new_password1': 'NewStr0ng!Pass1', 'new_password2': 'Mismatch!1'},
+        )
+        self.assertEqual(bad.status_code, 200)
+        self.assertTrue(bad.context['password_form'].errors)
+
+    def test_manual_vuln_and_risk_forms_scope_department_and_dept_owned_pickers(self):
+        from assets.forms import AssetForm
+        from assets.models import Asset, AssetCategory
+        from risks.forms import RiskForm
+        from vendors.models import Vendor
+
+        cat, _ = AssetCategory.objects.get_or_create(name='App')
+        asset_a = Asset.objects.create(
+            asset_id='FA-001', name='Alpha App', category=cat, owner_dept=self.dept_a,
+        )
+        asset_b = Asset.objects.create(
+            asset_id='FB-001', name='Beta App', category=cat, owner_dept=self.dept_b,
+        )
+        vendor_a = Vendor.objects.create(name='Alpha Vendor', owner_dept=self.dept_a)
+        vendor_b = Vendor.objects.create(name='Beta Vendor', owner_dept=self.dept_b)
+
+        self.client.force_login(self.hod_a)
+        resp = self.client.get(reverse('vulnerabilities:manual_create'))
+        self.assertEqual(resp.status_code, 200)
+        form = resp.context['form']
+        self.assertEqual(list(form.fields['asset'].queryset), [asset_a])
+        self.assertEqual(list(form.fields['assigned_team'].queryset), [self.dept_a])
+        user_pks = set(form.fields['assigned_to'].queryset.values_list('pk', flat=True))
+        self.assertIn(self.staff_a.pk, user_pks)
+        self.assertNotIn(self.staff_b.pk, user_pks)
+
+        from core.mixins import exclude_anonymous_user_from_form
+
+        r_form = exclude_anonymous_user_from_form(RiskForm(), user=self.hod_a)
+        self.assertNotIn(asset_b, list(r_form.fields['assets'].queryset))
+        self.assertIn(asset_a, list(r_form.fields['assets'].queryset))
+        self.assertEqual(list(r_form.fields['owner_dept'].queryset), [self.dept_a])
+
+        a_form = exclude_anonymous_user_from_form(AssetForm(), user=self.hod_a)
+        self.assertNotIn(vendor_b, list(a_form.fields['vendor'].queryset))
+        self.assertIn(vendor_a, list(a_form.fields['vendor'].queryset))

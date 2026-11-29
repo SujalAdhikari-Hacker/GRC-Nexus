@@ -47,7 +47,7 @@ class ManualVulnerabilityForm(forms.Form):
     )
     sla_due_date = forms.DateField(
         required=False, widget=forms.DateInput(attrs={'type': 'date'}),
-        help_text='Leave blank to auto-compute from severity (Critical=7d, High=30d, Medium=90d, Low=180d).'
+        help_text='Optional — leave blank to auto-compute SLA from severity (Critical=7d, High=30d, Medium=90d, Low=180d).'
     )
     solution = forms.CharField(
         required=False,
