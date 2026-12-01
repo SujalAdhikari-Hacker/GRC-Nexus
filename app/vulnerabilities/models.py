@@ -335,3 +335,52 @@ def compute_composite_score(finding):
 
     score = 100.0 * (0.55 * severity + 0.30 * asset_factor + 0.15 * threat)
     return round(score, 2)
+
+
+class ScanImport(models.Model):
+    """Audit record for a multi-scanner upload and its automated GRC cascade."""
+
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='scan_imports', db_index=True,
+    )
+    owner_dept = models.ForeignKey(
+        Department, on_delete=models.PROTECT, related_name='scan_imports',
+    )
+    uploaded_by = models.ForeignKey(
+        'core.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='scan_imports',
+    )
+    filename = models.CharField(max_length=255)
+    scanner_type = models.CharField(max_length=40, default='Generic')
+    file_format = models.CharField(max_length=20, default='CSV')
+
+    hosts_discovered = models.PositiveIntegerField(default=0)
+    assets_created = models.PositiveIntegerField(default=0)
+    assets_updated = models.PositiveIntegerField(default=0)
+    findings_created = models.PositiveIntegerField(default=0)
+    findings_updated = models.PositiveIntegerField(default=0)
+    risks_created = models.PositiveIntegerField(default=0)
+    risks_updated = models.PositiveIntegerField(default=0)
+    compliance_items_updated = models.PositiveIntegerField(default=0)
+    controls_flagged = models.PositiveIntegerField(default=0)
+    tickets_created = models.PositiveIntegerField(default=0)
+
+    summary_data = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    history = HistoricalRecords()
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Scan import'
+        verbose_name_plural = 'Scan imports'
+
+    def __str__(self):
+        return f'{self.scanner_type} ({self.filename}) @ {self.created_at:%Y-%m-%d %H:%M}'
+
+    def save(self, *args, **kwargs):
+        from core.tenancy import assign_organization
+        assign_organization(self)
+        super().save(*args, **kwargs)
+

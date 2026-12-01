@@ -178,8 +178,11 @@
                 <i class="bi bi-diagram-3"></i><span>Frameworks</span>
             </a>
             {% if not is_compliance_officer %}
-            <a href="{% url 'vulnerabilities:finding_list' %}" class="sidebar-link d-flex {% if ns == 'vulnerabilities' %}active{% endif %}">
+            <a href="{% url 'vulnerabilities:finding_list' %}" class="sidebar-link d-flex {% if ns == 'vulnerabilities' and urlname != 'scanner_import' %}active{% endif %}">
                 <i class="bi bi-bug"></i><span>Vulnerabilities</span>
+            </a>
+            <a href="{% url 'vulnerabilities:scanner_import' %}" class="sidebar-link d-flex {% if ns == 'vulnerabilities' and urlname == 'scanner_import' %}active{% endif %}">
+                <i class="bi bi-cloud-upload"></i><span>Scan Ingestion</span>
             </a>
             <a href="{% url 'kris:list' %}" class="sidebar-link d-flex {% if ns == 'kris' %}active{% endif %}">
                 <i class="bi bi-speedometer"></i><span>KRIs</span>

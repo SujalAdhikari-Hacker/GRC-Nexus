@@ -56,6 +56,9 @@
         <a href="?{% for k,v in request.GET.items %}{% if k != 'format' %}{{ k|urlencode }}={{ v|urlencode }}&amp;{% endif %}{% endfor %}format=xlsx" class="btn btn-sm btn-outline-dark text-nowrap me-2" title="Download as Excel">
             <i class="bi bi-file-earmark-excel"></i> Excel
         </a>
+        <a href="{% url 'vulnerabilities:scanner_import' %}" class="btn btn-sm btn-outline-primary text-nowrap me-2" title="Auto-discover devices from Nmap / OpenVAS / Nessus / ZAP">
+            <i class="bi bi-cloud-upload"></i> Import Scan
+        </a>
         <a href="{% url 'assets:create' %}" class="btn btn-sm btn-primary text-nowrap">+ New Asset</a>
     </div>
 

@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Import Scanner Output{% endblock %}
+{% block title %}Multi-Scanner Ingestion &amp; Auto-Correlation{% endblock %}
 {% block breadcrumb %}
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb mb-0">
     <li class="breadcrumb-item"><a href="{% url 'vulnerabilities:finding_list' %}">Vulnerabilities</a></li>
-    <li class="breadcrumb-item active">Import Scan</li>
+    <li class="breadcrumb-item active">Scan Ingestion Center</li>
   </ol>
 </nav>
 {% endblock %}
@@ -13,30 +13,88 @@
 <div class="row g-4">
     <div class="col-lg-7">
         <div class="card">
-            <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                <strong><i class="bi bi-upload"></i> Import Scanner Output (CSV / JSON)</strong>
-                <a href="{% url 'vulnerabilities:finding_list' %}" class="btn btn-sm btn-outline-dark">Back to findings</a>
+            <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <strong><i class="bi bi-cloud-upload text-primary"></i> Multi-Scanner Upload &amp; Auto-Correlation</strong>
+                    {% if active_organization %}
+                        <span class="badge bg-light text-dark border ms-2">{{ active_organization.name }}</span>
+                    {% endif %}
+                </div>
+                <div class="d-flex gap-2">
+                    <a href="{% url 'assets:list' %}" class="btn btn-sm btn-outline-secondary">Assets</a>
+                    <a href="{% url 'vulnerabilities:finding_list' %}" class="btn btn-sm btn-outline-dark">Findings</a>
+                </div>
             </div>
             <div class="card-body">
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <span class="badge bg-primary-subtle text-primary-emphasis border">Nmap (.xml)</span>
+                    <span class="badge bg-success-subtle text-success-emphasis border">OpenVAS / GVM (.xml / .csv)</span>
+                    <span class="badge bg-info-subtle text-info-emphasis border">Nessus (.nessus / .csv)</span>
+                    <span class="badge bg-warning-subtle text-warning-emphasis border">OWASP ZAP (.json / .xml)</span>
+                    <span class="badge bg-secondary-subtle text-secondary-emphasis border">Trivy / SARIF / CSV</span>
+                </div>
+
                 <form method="post" enctype="multipart/form-data">
                     {% csrf_token %}
                     {% if form.non_field_errors %}
                         <div class="alert alert-danger py-2 small">{{ form.non_field_errors }}</div>
                     {% endif %}
-                    {% for field in form %}
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
-                            {{ field }}
-                            {% if field.help_text %}
-                                <div class="form-text small">{{ field.help_text }}</div>
-                            {% endif %}
-                            {% if field.errors %}
-                                <div class="text-danger small mt-1">{{ field.errors }}</div>
-                            {% endif %}
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="{{ form.file.id_for_label }}">{{ form.file.label }}</label>
+                        {{ form.file }}
+                        {% if form.file.help_text %}<div class="form-text small">{{ form.file.help_text }}</div>{% endif %}
+                        {% if form.file.errors %}<div class="text-danger small mt-1">{{ form.file.errors }}</div>{% endif %}
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="{{ form.owner_dept.id_for_label }}">{{ form.owner_dept.label }}</label>
+                            {{ form.owner_dept }}
+                            {% if form.owner_dept.help_text %}<div class="form-text small">{{ form.owner_dept.help_text }}</div>{% endif %}
+                            {% if form.owner_dept.errors %}<div class="text-danger small mt-1">{{ form.owner_dept.errors }}</div>{% endif %}
                         </div>
-                    {% endfor %}
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="{{ form.scanner_label.id_for_label }}">{{ form.scanner_label.label }}</label>
+                            {{ form.scanner_label }}
+                            {% if form.scanner_label.errors %}<div class="text-danger small mt-1">{{ form.scanner_label.errors }}</div>{% endif %}
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="{{ form.default_asset.id_for_label }}">{{ form.default_asset.label }}</label>
+                        {{ form.default_asset }}
+                        {% if form.default_asset.help_text %}<div class="form-text small">{{ form.default_asset.help_text }}</div>{% endif %}
+                    </div>
+
+                    <div class="border rounded p-3 bg-body-tertiary mb-3">
+                        <div class="fw-semibold small text-uppercase text-muted mb-2">
+                            <i class="bi bi-diagram-3"></i> Automated GRC Correlation Cascade
+                        </div>
+                        <div class="form-check mb-2">
+                            {{ form.auto_create_assets }}
+                            <label class="form-check-label fw-medium" for="{{ form.auto_create_assets.id_for_label }}">{{ form.auto_create_assets.label }}</label>
+                            <div class="form-text small mt-0">{{ form.auto_create_assets.help_text }}</div>
+                        </div>
+                        <div class="form-check mb-2">
+                            {{ form.auto_create_risks }}
+                            <label class="form-check-label fw-medium" for="{{ form.auto_create_risks.id_for_label }}">{{ form.auto_create_risks.label }}</label>
+                            <div class="form-text small mt-0">{{ form.auto_create_risks.help_text }}</div>
+                        </div>
+                        <div class="form-check mb-2">
+                            {{ form.auto_update_compliance }}
+                            <label class="form-check-label fw-medium" for="{{ form.auto_update_compliance.id_for_label }}">{{ form.auto_update_compliance.label }}</label>
+                            <div class="form-text small mt-0">{{ form.auto_update_compliance.help_text }}</div>
+                        </div>
+                        <div class="form-check mb-0">
+                            {{ form.auto_create_tickets }}
+                            <label class="form-check-label fw-medium" for="{{ form.auto_create_tickets.id_for_label }}">{{ form.auto_create_tickets.label }}</label>
+                            <div class="form-text small mt-0">{{ form.auto_create_tickets.help_text }}</div>
+                        </div>
+                    </div>
+
                     <button type="submit" class="btn btn-primary">
-                        <i class="bi bi-cloud-upload"></i> Import findings
+                        <i class="bi bi-lightning-charge"></i> Upload &amp; Auto-Correlate Scan
                     </button>
                 </form>
             </div>
@@ -44,42 +102,166 @@
 
         {% if result %}
         <div class="card mt-4">
-            <div class="card-header bg-white">
-                <strong>Import Summary{% if result.format %} ({{ result.format }}){% endif %}</strong>
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <strong>
+                    <i class="bi bi-check2-circle text-success"></i>
+                    Ingestion &amp; Cascade Summary
+                    {% if result.scanner %}({{ result.scanner }} · {{ result.format }}){% elif result.format %}({{ result.format }}){% endif %}
+                </strong>
             </div>
             <div class="card-body">
                 {% if result.error %}
                     <div class="alert alert-danger mb-0">{{ result.error }}</div>
                 {% else %}
                     <div class="row g-2 text-center mb-3">
-                        <div class="col-3">
+                        <div class="col-4 col-md-2">
                             <div class="p-2 border rounded">
-                                <div class="h5 mb-0">{{ result.total_rows }}</div>
-                                <div class="small text-muted">Total rows</div>
+                                <div class="h5 mb-0 text-info">{{ result.hosts_discovered }}</div>
+                                <div class="small text-muted">Hosts Found</div>
                             </div>
                         </div>
-                        <div class="col-3">
+                        <div class="col-4 col-md-2">
                             <div class="p-2 border rounded">
-                                <div class="h5 mb-0 text-success">{{ result.created }}</div>
-                                <div class="small text-muted">Created</div>
+                                <div class="h5 mb-0 text-success">{{ result.assets_created }} / {{ result.assets_updated }}</div>
+                                <div class="small text-muted">Assets +/~</div>
                             </div>
                         </div>
-                        <div class="col-3">
+                        <div class="col-4 col-md-2">
                             <div class="p-2 border rounded">
-                                <div class="h5 mb-0 text-primary">{{ result.updated }}</div>
-                                <div class="small text-muted">Updated</div>
+                                <div class="h5 mb-0 text-primary">{{ result.created }} / {{ result.updated }}</div>
+                                <div class="small text-muted">Findings +/~</div>
                             </div>
                         </div>
-                        <div class="col-3">
+                        <div class="col-4 col-md-2">
                             <div class="p-2 border rounded">
-                                <div class="h5 mb-0 text-warning">{{ result.skipped }}</div>
-                                <div class="small text-muted">Skipped</div>
+                                <div class="h5 mb-0 text-danger">{{ result.risks_created }} / {{ result.risks_updated }}</div>
+                                <div class="small text-muted">Risks +/~</div>
+                            </div>
+                        </div>
+                        <div class="col-4 col-md-2">
+                            <div class="p-2 border rounded">
+                                <div class="h5 mb-0 text-warning">{{ result.compliance_items_updated }}</div>
+                                <div class="small text-muted">Compliance</div>
+                            </div>
+                        </div>
+                        <div class="col-4 col-md-2">
+                            <div class="p-2 border rounded">
+                                <div class="h5 mb-0">{{ result.tickets_created }}</div>
+                                <div class="small text-muted">Tickets +</div>
                             </div>
                         </div>
                     </div>
+
+                    {% if result.discovered_assets %}
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <strong class="small"><i class="bi bi-hdd-stack"></i> Assets Created / Enriched</strong>
+                            <a href="{% url 'assets:list' %}" class="small">Open Asset Register &rarr;</a>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered mb-0 small">
+                                <thead class="table-light">
+                                    <tr><th>Asset</th><th>IP</th><th>Type</th><th>OS</th><th>Open Ports</th></tr>
+                                </thead>
+                                <tbody>
+                                    {% for a in result.discovered_assets|slice:":10" %}
+                                    <tr>
+                                        <td><a href="{% url 'assets:detail' a.pk %}"><code>{{ a.asset_id }}</code> {{ a.name|truncatechars:32 }}</a></td>
+                                        <td><code>{{ a.ip_address|default:"—" }}</code></td>
+                                        <td>{{ a.asset_type }}</td>
+                                        <td>{{ a.os_version|default:"—"|truncatechars:28 }}</td>
+                                        <td>{{ a.open_ports|join:", "|truncatechars:40|default:"—" }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if result.raised_risks %}
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <strong class="small"><i class="bi bi-exclamation-triangle"></i> Risks Created / Recalculated</strong>
+                            <a href="{% url 'risks:list' %}" class="small">Open Risk Register &rarr;</a>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered mb-0 small">
+                                <thead class="table-light">
+                                    <tr><th>Risk</th><th class="text-center">Inherent</th><th class="text-center">Residual</th><th class="text-center">Appetite</th></tr>
+                                </thead>
+                                <tbody>
+                                    {% for r in result.raised_risks|slice:":10" %}
+                                    <tr>
+                                        <td><a href="{% url 'risks:detail' r.pk %}">{{ r.title|truncatechars:55 }}</a></td>
+                                        <td class="text-center">{{ r.inherent_score }}</td>
+                                        <td class="text-center">{{ r.residual_score }}</td>
+                                        <td class="text-center">
+                                            {% if r.appetite_breached %}
+                                                <span class="badge bg-danger">Breach</span>
+                                            {% else %}
+                                                <span class="badge bg-secondary">Tracked</span>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if result.impacted_compliance %}
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <strong class="small"><i class="bi bi-diagram-3"></i> Compliance Requirements Impacted</strong>
+                            <a href="{% url 'frameworks:assessment_list' %}" class="small">Open Assessments &rarr;</a>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered mb-0 small">
+                                <thead class="table-light">
+                                    <tr><th>Assessment</th><th>Framework</th><th>Control</th><th>Status Change</th></tr>
+                                </thead>
+                                <tbody>
+                                    {% for c in result.impacted_compliance|slice:":10" %}
+                                    <tr>
+                                        <td><a href="{% url 'frameworks:assessment_detail' c.assessment_pk %}"><code>{{ c.assessment_id }}</code></a></td>
+                                        <td>{{ c.framework }}</td>
+                                        <td><code>{{ c.code }}</code> {{ c.title|truncatechars:36 }}</td>
+                                        <td><span class="text-muted">{{ c.old_status }}</span> &rarr; <strong>{{ c.new_status }}</strong></td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if result.flagged_controls %}
+                    <div class="mb-3">
+                        <strong class="small d-block mb-1"><i class="bi bi-shield-exclamation"></i> Controls Downgraded ({{ result.controls_flagged }})</strong>
+                        <ul class="small mb-0 ps-3">
+                            {% for ctrl in result.flagged_controls|slice:":8" %}
+                            <li><a href="{% url 'controls:detail' ctrl.pk %}"><code>{{ ctrl.code }}</code> {{ ctrl.name }}</a> &rarr; {{ ctrl.effectiveness }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                    {% endif %}
+
+                    {% if result.created_tickets %}
+                    <div class="mb-3">
+                        <strong class="small d-block mb-1"><i class="bi bi-ticket-detailed"></i> Remediation Tickets Created</strong>
+                        <ul class="small mb-0 ps-3">
+                            {% for t in result.created_tickets|slice:":8" %}
+                            <li><a href="{% url 'tickets:detail' t.pk %}"><code>{{ t.ticket_id }}</code></a> [{{ t.priority }}] {{ t.title|truncatechars:60 }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                    {% endif %}
+
                     {% if result.errors %}
                         <div class="alert alert-warning mb-0 small">
-                            <strong>Skipped / Error Details{% if result.error_count > 50 %} (showing first 50 of {{ result.error_count }}){% endif %}:</strong>
+                            <strong>Skipped / Warnings{% if result.error_count > 50 %} (showing first 50 of {{ result.error_count }}){% endif %}:</strong>
                             <ul class="mb-0 mt-1">
                                 {% for err in result.errors %}
                                     <li>{{ err }}</li>
@@ -94,30 +276,58 @@
     </div>
 
     <div class="col-lg-5">
-        <div class="card">
-            <div class="card-header bg-white"><strong>Supported Formats &amp; Matching</strong></div>
+        <div class="card mb-4">
+            <div class="card-header bg-white"><strong><i class="bi bi-terminal"></i> Scanner Export Guide</strong></div>
             <div class="card-body small">
-                <p class="mb-2">
-                    Matches rows against active assets you are authorised to write to using
-                    <code>asset_id</code>, <code>ip_address</code>, <code>hostname</code>, <code>fqdn</code>, or <code>name</code>.
-                </p>
-                <p class="fw-semibold mb-1">CSV Columns</p>
-                <p class="text-muted mb-2">
-                    Flexible headers from Nessus, OpenVAS, Qualys, Trivy, or generic exports:
-                    <code>cve</code>/<code>cve_id</code>, <code>title</code>/<code>plugin_name</code>,
-                    <code>asset</code>/<code>host</code>/<code>ip</code>, <code>port</code>,
-                    <code>severity</code>/<code>risk</code>, <code>cvss</code>, <code>description</code>,
-                    <code>solution</code>, <code>evidence</code>/<code>plugin_output</code>.
-                </p>
-                <p class="fw-semibold mb-1">JSON Formats</p>
-                <ul class="text-muted mb-0 ps-3">
-                    <li>Flat JSON array of finding objects</li>
-                    <li>Wrapped JSON (<code>findings</code>, <code>vulnerabilities</code>, or <code>results</code>)</li>
-                    <li>Trivy JSON (<code>Results[].Vulnerabilities[]</code>)</li>
-                    <li>SARIF 2.1.0 (<code>runs[].results[]</code>)</li>
-                </ul>
+                <p class="fw-semibold mb-1">Nmap (Host, OS, Port &amp; NSE Vulnerability Discovery)</p>
+                <p class="text-muted mb-2">Export XML via <code>nmap -sV -O --script vuln -oX scan.xml 10.0.1.0/24</code>. Discovers live hosts, OS fingerprints, open ports, cleartext service risks, and NSE CVE scripts.</p>
+
+                <p class="fw-semibold mb-1">OpenVAS / Greenbone (GVM)</p>
+                <p class="text-muted mb-2">Download the report in native <strong>XML</strong> (<code>.xml</code>) or <strong>CSV</strong> format. Automatically registers hosts, CVEs, CVSS scores, and vendor solutions.</p>
+
+                <p class="fw-semibold mb-1">Tenable Nessus</p>
+                <p class="text-muted mb-2">Export as <strong>Nessus (.nessus XML v2)</strong> or <strong>CSV</strong>. Extracts host IP/FQDN/OS properties and severity 1–4 plugin findings.</p>
+
+                <p class="fw-semibold mb-1">OWASP ZAP (Web Applications)</p>
+                <p class="text-muted mb-2">Generate report as native <strong>Traditional JSON</strong> (<code>.json</code>) or <strong>XML</strong> (<code>.xml</code>). Registers web applications as Software assets and maps CWEs to application security controls.</p>
+
+                <p class="fw-semibold mb-1">Container / Code Scanners</p>
+                <p class="text-muted mb-0">Also supports <strong>Trivy JSON</strong>, <strong>SARIF 2.1.0</strong>, and generic CSV/JSON exports.</p>
             </div>
         </div>
+
+        {% if recent_imports %}
+        <div class="card">
+            <div class="card-header bg-white"><strong><i class="bi bi-clock-history"></i> Recent Scan Uploads</strong></div>
+            <div class="table-responsive">
+                <table class="table table-sm mb-0 align-middle small">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Scanner / File</th>
+                            <th class="text-center">Assets</th>
+                            <th class="text-center">Findings</th>
+                            <th class="text-center">Risks</th>
+                            <th class="text-center">Comp.</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for imp in recent_imports %}
+                        <tr>
+                            <td>
+                                <strong>{{ imp.scanner_type }}</strong> <span class="text-muted">({{ imp.file_format }})</span>
+                                <div class="text-muted" style="font-size:0.75rem;">{{ imp.filename|truncatechars:28 }} · {{ imp.created_at|date:"M d H:i" }}</div>
+                            </td>
+                            <td class="text-center">+{{ imp.assets_created }} / ~{{ imp.assets_updated }}</td>
+                            <td class="text-center">+{{ imp.findings_created }} / ~{{ imp.findings_updated }}</td>
+                            <td class="text-center">+{{ imp.risks_created }}</td>
+                            <td class="text-center">{{ imp.compliance_items_updated }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

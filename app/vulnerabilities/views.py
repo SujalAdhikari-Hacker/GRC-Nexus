@@ -27,7 +27,7 @@ from core.mixins import (
 from core.reports import ReportMixin
 
 from .forms import FindingUpdateForm, ManualVulnerabilityForm, ScannerImportForm
-from .models import Finding, Vulnerability, composite_score_breakdown
+from .models import Finding, ScanImport, Vulnerability, composite_score_breakdown
 from .scanner_import import import_scanner_upload
 from .services import cascade_finding_to_risk, enrich_vulnerability
 
@@ -450,7 +450,7 @@ class ManualVulnerabilityCreateView(LoginRequiredMixin, FormView):
 
 
 class ScannerImportView(LoginRequiredMixin, FormView):
-    """Upload CSV or JSON scanner outputs into department-scoped Findings."""
+    """Upload Nmap/OpenVAS/Nessus/ZAP/Trivy/SARIF/CSV outputs and auto-correlate GRC."""
 
     template_name = 'vulnerabilities/scanner_import.html'
     form_class = ScannerImportForm
@@ -458,28 +458,51 @@ class ScannerImportView(LoginRequiredMixin, FormView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['user'] = self.request.user
+        kwargs['organization'] = getattr(self.request, 'organization', None)
         return kwargs
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['recent_imports'] = scope_queryset(
+            ScanImport.objects.select_related('uploaded_by', 'owner_dept'),
+            self.request.user,
+        )[:10]
+        return ctx
+
     def form_valid(self, form):
+        active_org = getattr(self.request, 'organization', None)
         result = import_scanner_upload(
             form.cleaned_data['file'],
             self.request.user,
             default_asset=form.cleaned_data.get('default_asset'),
             scanner_label=form.cleaned_data.get('scanner_label', '').strip(),
+            owner_dept=form.cleaned_data.get('owner_dept'),
+            organization=active_org,
+            auto_create_assets=bool(form.cleaned_data.get('auto_create_assets')),
+            auto_create_risks=bool(form.cleaned_data.get('auto_create_risks')),
+            auto_update_compliance=bool(form.cleaned_data.get('auto_update_compliance')),
+            auto_create_tickets=bool(form.cleaned_data.get('auto_create_tickets')),
         )
         if 'error' in result:
             messages.error(self.request, result['error'])
-        elif result['skipped']:
-            messages.warning(
-                self.request,
-                f"Imported {result['created']} new and {result['updated']} updated finding(s); "
-                f"skipped {result['skipped']} row(s).",
-            )
         else:
-            messages.success(
-                self.request,
-                f"Imported {result['created']} new and {result['updated']} updated finding(s).",
-            )
+            parts = [
+                f"{result['assets_created']} new / {result['assets_updated']} updated asset(s)",
+                f"{result['created']} new / {result['updated']} updated finding(s)",
+            ]
+            if result.get('risks_created') or result.get('risks_updated'):
+                parts.append(f"{result['risks_created']} new / {result['risks_updated']} updated risk(s)")
+            if result.get('compliance_items_updated'):
+                parts.append(f"{result['compliance_items_updated']} compliance requirement(s) updated")
+            if result.get('controls_flagged'):
+                parts.append(f"{result['controls_flagged']} control(s) flagged")
+            if result.get('tickets_created'):
+                parts.append(f"{result['tickets_created']} ticket(s) opened")
+            summary_msg = f"[{result.get('scanner') or result.get('format')}] Processed " + ', '.join(parts) + '.'
+            if result['skipped']:
+                messages.warning(self.request, f"{summary_msg} Skipped {result['skipped']} row(s).")
+            else:
+                messages.success(self.request, summary_msg)
         return self.render_to_response(self.get_context_data(form=form, result=result))
 
 

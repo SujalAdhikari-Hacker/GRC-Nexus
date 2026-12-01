@@ -79,44 +79,100 @@ class ManualVulnerabilityForm(forms.Form):
 
 
 class ScannerImportForm(forms.Form):
-    """Upload a CSV or JSON scanner output to create/update Findings."""
+    """Upload scanner output (Nmap, OpenVAS, Nessus, OWASP ZAP, Trivy, SARIF, CSV/JSON)."""
 
     file = forms.FileField(
-        label='Scanner export (.csv or .json)',
+        label='Scanner export (.xml, .nessus, .json, .sarif, or .csv)',
         widget=forms.ClearableFileInput(attrs={
             'class': 'form-control',
-            'accept': '.csv,.json',
+            'accept': '.xml,.nessus,.json,.sarif,.csv',
         }),
-        help_text='Max 5 MB. Supports CSV (Nessus/OpenVAS/Qualys/generic) and JSON (flat list, Trivy, SARIF 2.1.0).',
+        help_text=(
+            'Max 5 MB. Supports Nmap (-oX XML), OpenVAS/Greenbone (XML/CSV), '
+            'Nessus (.nessus XML/CSV), OWASP ZAP (JSON/XML), Trivy JSON, SARIF 2.1.0, and CSV.'
+        ),
+    )
+    owner_dept = forms.ModelChoiceField(
+        queryset=None,
+        required=False,
+        label='Target department for new assets',
+        widget=forms.Select(attrs={'class': 'form-select'}),
+        help_text='Department assigned to newly discovered devices/hosts (defaults to your department or org primary).',
     )
     default_asset = forms.ModelChoiceField(
         queryset=None,
         required=False,
         label='Fallback asset (optional)',
         widget=forms.Select(attrs={'class': 'form-select'}),
-        help_text='Used when a scanner row does not specify a host, IP, FQDN, or asset ID.',
+        help_text='Used when a CSV/JSON row omits host/IP/FQDN/asset ID.',
     )
     scanner_label = forms.CharField(
         max_length=80,
         required=False,
-        label='Scanner name (optional)',
+        label='Scanner label override (optional)',
         widget=forms.TextInput(attrs={
             'class': 'form-control',
-            'placeholder': 'e.g. OpenVAS, Nessus, Trivy',
+            'placeholder': 'Auto-detected from Nmap / OpenVAS / Nessus / ZAP',
         }),
     )
+    auto_create_assets = forms.BooleanField(
+        required=False,
+        initial=True,
+        label='Auto-discover & add/update Assets',
+        help_text='Create new tenant assets for newly discovered IPs, hostnames, or web apps and enrich OS/ports on existing ones.',
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+    )
+    auto_create_risks = forms.BooleanField(
+        required=False,
+        initial=True,
+        label='Auto-create & recalculate Risks (High/Critical & KEV)',
+        help_text='Automatically raise or refresh Risk Register items linked to affected assets and check appetite breaches.',
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+    )
+    auto_update_compliance = forms.BooleanField(
+        required=False,
+        initial=True,
+        label='Auto-update Compliance Assessments & Controls',
+        help_text='Flag impacted framework controls and downgrade contradicted Effective controls automatically.',
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+    )
+    auto_create_tickets = forms.BooleanField(
+        required=False,
+        initial=False,
+        label='Auto-create Remediation Tickets (High/Critical)',
+        help_text='Open SLA-tracked remediation tickets for High & Critical findings without an existing open ticket.',
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+    )
 
-    def __init__(self, *args, user=None, **kwargs):
+    def __init__(self, *args, user=None, organization=None, **kwargs):
         super().__init__(*args, **kwargs)
         from assets.models import Asset
         from core.mixins import writable_queryset
+        from core.models import Department
 
-        qs = Asset.objects.filter(is_active=True)
+        asset_qs = Asset.objects.filter(is_active=True)
+        dept_qs = Department.objects.all()
+        if organization is not None:
+            asset_qs = asset_qs.filter(organization=organization)
+            dept_qs = dept_qs.filter(organization=organization)
+
         if user is not None:
-            qs = writable_queryset(qs, user)
+            asset_qs = writable_queryset(asset_qs, user, organization=organization)
+            if not (getattr(user, 'is_superadmin', False) or getattr(user, 'is_auditor', False)):
+                if getattr(user, 'department_id', None) and organization is None:
+                    dept_qs = dept_qs.filter(pk=user.department_id)
         else:
-            qs = qs.none()
-        self.fields['default_asset'].queryset = qs.order_by('asset_id')
+            asset_qs = asset_qs.none()
+            dept_qs = dept_qs.none()
+
+        self.fields['default_asset'].queryset = asset_qs.order_by('asset_id')
+        self.fields['owner_dept'].queryset = dept_qs.order_by('name')
+        if organization is not None:
+            default_dept = organization.get_default_department()
+            if default_dept is not None:
+                self.fields['owner_dept'].initial = default_dept
+        elif user is not None and getattr(user, 'department_id', None):
+            self.fields['owner_dept'].initial = user.department_id
 
 
 class FindingUpdateForm(forms.ModelForm):
