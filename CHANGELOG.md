@@ -6,6 +6,28 @@ All notable changes to GRC Nexus are recorded here. The format follows
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-01
+
+Feature & security release introducing the **Dockerized Hybrid-RAG AI Co-Pilot**, **Multi-Scanner Ingestion with Auto-GRC Correlation** (`Nmap`, `OpenVAS`, `Nessus`, `OWASP ZAP`), **Universal 2FA Opt-In & Removal with Offline QR Setup**, and an **E2E Integration / Functional / OWASP 2025 Security Test Suite** (`602` tests passing).
+
+### Added
+
+- **Dockerized Hybrid-RAG AI Co-Pilot (`ai_engine/`, `app/ai_assistant/`, `/ai/`):**
+  - Added a dedicated `ai` FastAPI microservice (`ai_engine/Dockerfile`, port `8001` internal, healthchecked alongside `db` and `web` in `docker-compose.yml`, persisted via `ai_data` volume) pre-cached with `all-MiniLM-L6-v2` embeddings and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking for offline/air-gapped operation (`1043` indexed chunks across 9 compliance/AI policy Excel workbooks: ISO/IEC 27001, ISO/IEC 42001, NIST CSF 2.0, CIS Controls v8, SOC 2, CMMC 2.0, COBIT 2019, NRB Cyber Resilience Guidelines 2023, and NRB AI Guidelines).
+  - Integrated Django app `ai_assistant` (`/ai/`, `/ai/chat/`, `/ai/risk-evaluate/`, `/ai/stage-risk/`, `/ai/kb/reload/`, `/ai/health/`) with tenant-scoped live GRC metrics context (`context_builder.py`), per-request session isolation, deterministic CIA × Likelihood risk quantification calculator with 1-click Risk Register staging, Superadmin KB re-indexing with `AuditLog` tracking, optional external LLM provider support (`OPENAI_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_BASE_URL`), and **AI Co-Pilot** links across both Layer 1 and Layer 2 sidebars.
+- **Multi-Scanner Ingestion & Auto-GRC Correlation (`vulnerabilities/scanner_import.py`, `vulnerabilities/scan_correlator.py`, `vulnerabilities/models.py` `ScanImport`, `/vulnerabilities/import/`):**
+  - Added automated parsing and correlation for `Nmap` XML/JSON, `OpenVAS`/`Greenbone` XML/CSV, `Nessus` `.nessus` XML/CSV, and `OWASP ZAP` XML/JSON alongside generic CSV/Trivy/SARIF formats.
+  - Automatically discovers/updates target `Asset` inventory, creates/updates vulnerability `Finding` records, generates/links derived `Risk` register entries, flags compliance/control gaps, opens/links remediation `Ticket` items within the active organization scope, and records `ScanImport` audit history.
+- **Universal Two-Factor Authentication (2FA) Opt-In & Offline Removal (`core/qr.py`, `core/mfa_views.py`, `core/auth_views.py`, `/mfa/setup/`):**
+  - Enabled self-service TOTP 2FA enrollment with pure-Python offline QR SVG generation (`core/qr.py` — zero external QR API dependencies), hashed recovery backup codes, self-service 2FA removal, and Superadmin 2FA reset/removal controls from User Management while forcing re-enrolment checks cleanly.
+- **E2E Integration, Functional & OWASP 2025 Security Regression Suite (`core/test_e2e_security_qa.py`):**
+  - Verified tenant isolation, RBAC boundaries, SSRF/CSRF/XSS/redirect protections, and security headers end-to-end.
+
+### Security & Configuration
+
+- **Sensitive Cache Header Hardening (`core/middleware.py`):** Added `Cache-Control: no-store, private` middleware protections for authenticated responses.
+- **Configuration & Docker Compose Polish (`docker-compose.yml`, `.env.example`, `app/config/settings/base.py`, `ai_engine/main.py`):** Bumped default `APP_VERSION` to `4.1.0`, parameterized `AI_SERVICE_URL` / `AI_SERVICE_TIMEOUT` in Compose & settings, and documented optional AI provider variables in `.env.example`.
+
 ## [4.0.0] - 2026-11-29
 
 Major architecture release pivoting GRC Nexus into a **Multi-Tenant B2B External Audit & GRC Platform** with strict PostgreSQL RLS tenant isolation, four-tier RBAC, a two-layer workspace shell, forensic superadmin audit logging, and GitHub Release update checking (`578` tests passing).

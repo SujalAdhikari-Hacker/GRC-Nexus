@@ -12,8 +12,8 @@
 [![Django](https://img.shields.io/badge/django-5.2-092E20?logo=django&logoColor=white)](https://www.djangoproject.com/)
 [![PostgreSQL](https://img.shields.io/badge/postgresql-16-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
-[![Release](https://img.shields.io/badge/release-v4.0.0-00A8E8)](https://github.com/SujalAdhikari-Hacker/GRC-Nexus/releases/tag/v4.0.0)
-[![Tests](https://img.shields.io/badge/tests-578%20passing-brightgreen)](#testing)
+[![Release](https://img.shields.io/badge/release-v4.1.0-00A8E8)](https://github.com/SujalAdhikari-Hacker/GRC-Nexus/releases/tag/v4.1.0)
+[![Tests](https://img.shields.io/badge/tests-602%20passing-brightgreen)](#testing)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 </div>
@@ -27,6 +27,9 @@
 - **Two-Layer Multi-Tenant Workspace:** Auditors sign into a clean **Organization Hub** (`/portfolio/`) first, then enter an isolated **Client Organization GRC Workspace** with 1-click organization switching or `← All Organizations` exit.
 - **Four-Tier RBAC:** Dedicated permissions and views for `SUPERADMIN`, `LEAD_AUDITOR`, `AUDIT_ASSISTANT`, and single-org-locked `COMPLIANCE_OFFICER`.
 - **Two-Stage Sign-Off & Review Threads:** Preliminary verification and submission by `AUDIT_ASSISTANT`, `ready_for_review` evidence/policy/task submissions by `COMPLIANCE_OFFICER`, and final approval/sign-off by `LEAD_AUDITOR`.
+- **Dockerized Hybrid-RAG AI Co-Pilot (`/ai/`):** Dedicated FastAPI + sentence-transformer/cross-encoder microservice (`ai_engine/`, port `8001`) indexed across 9 compliance/AI frameworks (`1043` chunks), live tenant GRC metrics awareness, deterministic CIA × Likelihood risk calculator, and 1-click Risk Register staging — works offline or with OpenAI/Groq/Gemini/Ollama.
+- **Multi-Scanner Auto-Correlation (`/vulnerabilities/import/`):** Upload `Nmap`, `OpenVAS`, `Nessus`, or `OWASP ZAP` outputs to automatically create/update `Asset`, `Finding`, `Risk`, compliance mappings, and remediation `Ticket` records inside the active organization.
+- **Universal 2FA Opt-In & Removal (`/mfa/setup/`):** Pure-Python offline SVG QR TOTP enrollment, backup codes, self-service disablement, and admin 2FA reset across all user roles.
 - **Forensic Superadmin Audit Logs & GitHub Release Updater:** Superadmin-only field-level audit trail (`/history/`, rotating `.log`/`.jsonl` files) plus built-in GitHub Releases update detection (`/system/updates/`).
 
 It is designed for audit practices, mid-size organisations, and security/GRC practitioners who want a realistic, self-hostable platform rather than spreadsheet sprawl.
@@ -95,7 +98,7 @@ It is designed for audit practices, mid-size organisations, and security/GRC pra
 - **Control lifecycle board** — kanban: Proposed → Designed → Implemented → Operational →
   Monitored → Reviewed → Retired.
 - **Key Risk Indicators** — RAG status, trends, linked risks/appetites, 6-month trend chart.
-- **Vulnerabilities, SLA clocks & scanner import** — CVE catalogue with live NVD/EPSS/KEV enrichment, composite risk score breakdown card, shared `7/14/30/60/90`-day SLA clocks (`core/sla.py`) across findings & tickets, and **CSV/JSON scanner output import** (`/vulnerabilities/import/` supporting Nessus, OpenVAS, Qualys, Trivy JSON, and SARIF 2.1.0, scoped to writable department assets). Findings cascade into the risk register; remediation auto-closes the derived risk.
+- **Vulnerabilities, SLA clocks & multi-scanner auto-correlation** — CVE catalogue with live NVD/EPSS/KEV enrichment, composite risk score breakdown card, shared `7/14/30/60/90`-day SLA clocks (`core/sla.py`) across findings & tickets, and **Scan Ingestion & Auto-Correlation** (`/vulnerabilities/import/` supporting `Nmap`, `OpenVAS`, `Nessus`, `OWASP ZAP`, Qualys CSV, Trivy JSON, and SARIF 2.1.0, automatically updating `Asset`, `Finding`, derived `Risk`, compliance, and `Ticket` records within organization scope). Findings cascade into the risk register; remediation auto-closes the derived risk.
 
 ### Compliance
 - **Framework coverage** calculated with relationship weights and an inline `?` formula tooltip (`full`/`partial` breakdown on detail pages).
@@ -232,6 +235,7 @@ It is designed for audit practices, mid-size organisations, and security/GRC pra
 | Server | gunicorn + WhiteNoise |
 | Config | `python-decouple` (12-factor) |
 | Infra | Docker · Docker Compose |
+| AI Engine | FastAPI · Hybrid-RAG (`all-MiniLM-L6-v2` + `ms-marco-MiniLM-L-6-v2` cross-encoder) · Optional OpenAI / Groq / Gemini / Ollama |
 
 ---
 
@@ -258,8 +262,10 @@ grc-nexus/
 │   ├── audits/            # audits, evidence, scoring, testing, findings, actions
 │   ├── threatintel/       # ATT&CK matrix, actors, IOC feeds
 │   ├── tickets/           # remediation tickets + alerting
+│   ├── ai_assistant/      # tenant-scoped AI Co-Pilot client, context builder, risk staging
 │   ├── templates/         # shared + per-app templates
 │   └── static/            # CSS design tokens, JS, brand assets
+├── ai_engine/             # Dockerized FastAPI Hybrid-RAG service + 9 policy Excel workbooks
 ├── db/                    # PostgreSQL runtime role bootstrap (`grc_app`)
 ├── deploy/                # Caddy / nginx reverse-proxy examples
 ├── docs/                  # deployment, security, email, audit record and branding
@@ -416,6 +422,9 @@ in action.
 | `SESSION_IDLE_TIMEOUT`, `SESSION_SUPERADMIN_IDLE_TIMEOUT`, `SESSION_ABSOLUTE_TIMEOUT` | Session timeout policy in seconds (`1800` / `900` / `28800` defaults: 30m user idle, 15m superadmin idle, 8h absolute lifetime) |
 | `TIME_ZONE` | IANA zone for business date maths (`localdate()`): overdue/renewal/SLA logic. Default `UTC`; the shipped `.env` uses `Asia/Kathmandu` |
 | `LOGIN_MAX_FAILURES` / `LOGIN_FAILURE_WINDOW` / `LOGIN_BACKOFF_*` | Sign-in throttling: account failures allowed, the sliding window they count in (seconds), and the exponential cool-down (base / ceiling / multiplier). Defaults 5 / 900 / 30 / 900 / 2. `LOGIN_IP_*` configures the separate per-address counter |
+| `APP_VERSION` / `GITHUB_REPO` / `GITHUB_TOKEN` | Release identity (`4.1.0` default) and GitHub Releases update checker configuration |
+| `AI_SERVICE_URL` / `AI_SERVICE_TIMEOUT` | Internal Docker URL (`http://ai:8001`) and request timeout (`60`s) for the AI Co-Pilot microservice |
+| `OPENAI_API_KEY` / `GROQ_API_KEY` / `GEMINI_API_KEY` / `OLLAMA_BASE_URL` | Optional generative LLM backends for the AI Co-Pilot (falls back to grounded offline Hybrid-RAG synthesizer when unset) |
 
 See [`.env.example`](.env.example) for the annotated list.
 
@@ -517,7 +526,7 @@ user views/sharing/forms, `RSK-XXXX` & audit-finding search, vendor 0–20 scori
 
 ```bash
 docker compose exec web python manage.py test --noinput
-# Ran 537 tests - OK
+# Ran 602 tests - OK
 ```
 
 The suite also includes a dedicated security regression module
@@ -637,13 +646,13 @@ GRC Nexus follows [Semantic Versioning](https://semver.org/). Releases are cut a
 signed-off tags on `main`.
 
 ```bash
-git tag -a v3.3.0 -m "GRC Nexus v3.3.0"
-git push origin v3.3.0
-gh release create v3.3.0 --title "GRC Nexus v3.3.0" --notes-file CHANGELOG.md
+git tag -a v4.1.0 -m "GRC Nexus v4.1.0"
+git push origin v4.1.0
+gh release create v4.1.0 --title "GRC Nexus v4.1.0" --notes-file CHANGELOG.md
 ```
 
 Existing tags: `v1.0.0`, `v2.0.0`, `v2.1.0`, `v2.2.0`, `v3.0.0`, `v3.1.0`, `v3.1.1`,
-`v3.2.0`, `v3.3.0`.
+`v3.2.0`, `v3.3.0`, `v4.0.0`, `v4.1.0`.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
@@ -653,20 +662,24 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
 The platform is under active development.
 
-**Recently shipped (`v3.3.0`)**
+**Recently shipped (`v4.1.0`)**
 
+- [x] Dockerized Hybrid-RAG AI Co-Pilot (`/ai/`) with `1043` indexed chunks across 9 compliance/AI frameworks, tenant-scoped live GRC context, CIA × Likelihood risk calculator, and 1-click Risk Register staging
+- [x] Multi-scanner ingestion & auto-correlation (`/vulnerabilities/import/`) supporting `Nmap`, `OpenVAS`, `Nessus`, and `OWASP ZAP` to auto-update `Asset`, `Finding`, `Risk`, compliance, and `Ticket` records
+- [x] Universal 2FA opt-in & removal (`/mfa/setup/`) with pure-Python offline QR SVG setup, backup codes, and self/admin removal for all roles
+- [x] E2E integration, functional & OWASP 2025 security regression suite (`602` tests passing) plus `Cache-Control: no-store, private` middleware hardening
+
+**Shipped in `v3.3.0` – `v4.0.0`**
+
+- [x] Multi-tenant B2B GRC & external audit architecture (`Organization`, 4-tier RBAC, two-layer workspace shell, two-stage review workflows, PostgreSQL `FORCE ROW LEVEL SECURITY`, forensic `/history/`, and GitHub Release updater)
 - [x] Multi-user RBAC & auth hardening pass — stripped `is_staff` from department HODs, blocked password reuse on forced rotation, aligned Internal Audit & Compliance read-only oversight (Python + PostgreSQL RLS), aligned UI buttons & scoped form dropdowns, and balanced HOD/Staff group permissions
 - [x] Session security & revocation — role-based timeouts (`30m` user / `15m` superadmin idle + `8h` absolute), sign-out-all-devices, and superadmin session revocation
-- [x] CSV/JSON scanner output import (`/vulnerabilities/import/`), scheduled monthly executive PDF board-report packs (`send_board_report`), and curated MITRE ATT&CK baseline seeding
-- [x] Role-driven Dashboard hub (`My Tasks Today` / `Approvals & Attention Queue`), 1-click lifecycle actions (Policies, Incidents stepper & Close modal, Risks link control & approve/close), and inline `?` formula breakdowns
-- [x] Superadmin QA hardening — fixed incident creation/closure validation, vendor 0–20 scoring, SoA summary KPIs & all-N/A readiness, deletion-cascade cleanup, audit open-finding consistency, `AnonymousUser` exclusion, `RSK-XXXX` & audit-finding search, and missing delete workflows
-- [x] SLA clocks (`7/14/30/60/90` days), BIA continuity gaps (`RTO`/`RPO`/`MTPD`), NIS2 Art. 23 incident clocks, SHA-256 evidence version checksums, and `ServiceRun` logging
+- [x] Scheduled monthly executive PDF board-report packs (`send_board_report`), curated MITRE ATT&CK baseline seeding, SLA clocks (`7/14/30/60/90` days), BIA continuity gaps (`RTO`/`RPO`/`MTPD`), NIS2 Art. 23 incident clocks, and SHA-256 evidence version checksums
 
 **Planned**
 
 - [ ] SSO / SAML / OIDC and SCIM provisioning for enterprise deployments
-- [ ] Live scanner & SIEM connectors (OpenVAS, Nmap, Nessus, Wazuh)
-- [ ] Role-scoped AI GRC assistant for non-technical natural-language queries
+- [ ] Continuous scheduled SIEM / webhook polling connectors (Wazuh, Splunk)
 
 ---
 

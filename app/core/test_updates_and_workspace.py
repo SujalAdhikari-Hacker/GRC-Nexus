@@ -52,16 +52,16 @@ class GitHubUpdateCheckerTests(TestCase):
 
     def test_check_github_release_update_available_and_prompt_dismissal(self):
         payload = {
-            'tag_name': 'v4.1.0',
-            'name': 'GRC Nexus v4.1.0',
+            'tag_name': 'v4.2.0',
+            'name': 'GRC Nexus v4.2.0',
             'body': 'Added two-layer workspace & audit enhancements.',
-            'html_url': 'https://github.com/SujalAdhikari-Hacker/GRC-Nexus/releases/tag/v4.1.0',
+            'html_url': 'https://github.com/SujalAdhikari-Hacker/GRC-Nexus/releases/tag/v4.2.0',
             'published_at': '2026-12-01T10:00:00Z',
         }
         with patch('core.updates.urlopen', return_value=_FakeHTTPResponse(payload)):
             res = check_github_release(force=True)
         self.assertEqual(res['status'], 'update_available')
-        self.assertEqual(res['latest_version'], '4.1.0')
+        self.assertEqual(res['latest_version'], '4.2.0')
         self.assertTrue(res['update_available'])
 
         # Superadmin sees automatic prompt banner on Platform Admin
@@ -69,27 +69,27 @@ class GitHubUpdateCheckerTests(TestCase):
         plat = self.client.get(reverse('core:platform_dashboard'))
         self.assertEqual(plat.status_code, 200)
         self.assertContains(plat, 'id="updatePromptBanner"')
-        self.assertContains(plat, 'v4.1.0')
+        self.assertContains(plat, 'v4.2.0')
 
-        # Dismiss v4.1.0 -> banner disappears
+        # Dismiss v4.2.0 -> banner disappears
         dismiss_resp = self.client.post(
             reverse('core:system_updates_dismiss'),
-            {'version': '4.1.0', 'next': reverse('core:platform_dashboard')},
+            {'version': '4.2.0', 'next': reverse('core:platform_dashboard')},
         )
         self.assertRedirects(dismiss_resp, reverse('core:platform_dashboard'), fetch_redirect_response=False)
         plat_after = self.client.get(reverse('core:platform_dashboard'))
         self.assertNotContains(plat_after, 'id="updatePromptBanner"')
 
-        # When v4.2.0 is released on GitHub, Superadmin is automatically prompted again!
-        payload_next = {**payload, 'tag_name': 'v4.2.0', 'name': 'GRC Nexus v4.2.0'}
+        # When v4.3.0 is released on GitHub, Superadmin is automatically prompted again!
+        payload_next = {**payload, 'tag_name': 'v4.3.0', 'name': 'GRC Nexus v4.3.0'}
         with patch('core.updates.urlopen', return_value=_FakeHTTPResponse(payload_next)):
             check_github_release(force=True)
         plat_next = self.client.get(reverse('core:platform_dashboard'))
         self.assertContains(plat_next, 'id="updatePromptBanner"')
-        self.assertContains(plat_next, 'v4.2.0')
+        self.assertContains(plat_next, 'v4.3.0')
 
     def test_check_github_release_up_to_date_404_and_network_error(self):
-        up_to_date = {'tag_name': 'v4.0.0', 'name': 'v4.0.0', 'body': ''}
+        up_to_date = {'tag_name': 'v4.1.0', 'name': 'v4.1.0', 'body': ''}
         with patch('core.updates.urlopen', return_value=_FakeHTTPResponse(up_to_date)):
             res = check_github_release(force=True)
         self.assertEqual(res['status'], 'up_to_date')
@@ -119,14 +119,14 @@ class GitHubUpdateCheckerTests(TestCase):
     def test_manual_check_button_clears_dismissal_and_shows_message(self):
         self.client.force_login(self.superadmin)
         pref = UserPreference.get_for(self.superadmin)
-        pref.dismissed_update_version = '4.1.0'
+        pref.dismissed_update_version = '4.2.0'
         pref.save()
 
-        payload = {'tag_name': 'v4.1.0', 'name': 'GRC Nexus v4.1.0', 'body': 'Fix'}
+        payload = {'tag_name': 'v4.2.0', 'name': 'GRC Nexus v4.2.0', 'body': 'Fix'}
         with patch('core.updates.urlopen', return_value=_FakeHTTPResponse(payload)):
             resp = self.client.post(reverse('core:system_updates_check'), follow=True)
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'Update available: GRC Nexus v4.1.0')
+        self.assertContains(resp, 'Update available: GRC Nexus v4.2.0')
         pref.refresh_from_db()
         self.assertEqual(pref.dismissed_update_version, '')
 

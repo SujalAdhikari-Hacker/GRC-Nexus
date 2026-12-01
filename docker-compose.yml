@@ -55,7 +55,8 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - AI_SERVICE_URL=http://ai:8001
+      - AI_SERVICE_URL=${AI_SERVICE_URL:-http://ai:8001}
+      - AI_SERVICE_TIMEOUT=${AI_SERVICE_TIMEOUT:-60}
     depends_on:
       db:
         condition: service_healthy

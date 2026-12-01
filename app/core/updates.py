@@ -56,7 +56,7 @@ def is_newer_version(latest: str, current: str) -> bool:
 def _github_get_json(url: str, *, token: str = '', timeout: float = 5.0):
     headers = {
         'Accept': 'application/vnd.github+json',
-        'User-Agent': f'GRC-Nexus/{getattr(settings, "APP_VERSION", "4.0.0")}',
+        'User-Agent': f'GRC-Nexus/{getattr(settings, "APP_VERSION", "4.1.0")}',
         'X-GitHub-Api-Version': '2022-11-28',
     }
     if token:
@@ -74,7 +74,7 @@ def fetch_github_latest_release(
 ) -> dict:
     """Query GitHub Releases (with /tags fallback) and compare against ``APP_VERSION``."""
     repo_slug = (repo if repo is not None else getattr(settings, 'GITHUB_REPO', '')).strip()
-    current_version = normalize_version(getattr(settings, 'APP_VERSION', '4.0.0'))
+    current_version = normalize_version(getattr(settings, 'APP_VERSION', '4.1.0'))
     repo_url = f'https://github.com/{repo_slug}' if _VALID_REPO_RE.match(repo_slug) else ''
     checked_at = timezone.now().isoformat()
 

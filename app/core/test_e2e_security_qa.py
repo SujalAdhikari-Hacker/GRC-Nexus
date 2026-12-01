@@ -429,7 +429,7 @@ class OWASP2025SecurityTests(TestCase):
 
         self.client.force_login(self.superadmin)
         cache.delete(CACHE_KEY)
-        with patch('core.updates.urlopen', return_value=_FakeReleaseResponse({'tag_name': 'v4.0.0', 'name': 'v4.0.0'})):
+        with patch('core.updates.urlopen', return_value=_FakeReleaseResponse({'tag_name': 'v4.1.0', 'name': 'v4.1.0'})):
             r_upd = self.client.post(reverse('core:system_updates_check'), {'next': '//evil.example/steal'})
         self.assertEqual(r_upd.status_code, 302)
         self.assertEqual(r_upd['Location'], reverse('core:system_updates'))

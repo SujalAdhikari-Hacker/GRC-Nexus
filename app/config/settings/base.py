@@ -29,7 +29,7 @@ AUDIT_LOG_BACKUP_COUNT = config('AUDIT_LOG_BACKUP_COUNT', default=10, cast=int)
 # --------------------------------------------------------------------------
 # Release & GitHub Update Checker
 # --------------------------------------------------------------------------
-APP_VERSION = config('APP_VERSION', default='4.0.0')
+APP_VERSION = config('APP_VERSION', default='4.1.0')
 GITHUB_REPO = config('GITHUB_REPO', default='SujalAdhikari-Hacker/GRC-Nexus')
 GITHUB_TOKEN = config('GITHUB_TOKEN', default='')
 UPDATE_CHECK_ENABLED = config('UPDATE_CHECK_ENABLED', default=not _IS_TEST, cast=bool)

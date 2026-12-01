@@ -273,7 +273,7 @@ def tenant_context(request):
         'accessible_organizations': accessible_orgs,
         'can_switch_organizations': can_switch,
         'in_workspace_hub': in_workspace_hub,
-        'app_version': getattr(settings, 'APP_VERSION', '4.0.0'),
+        'app_version': getattr(settings, 'APP_VERSION', '4.1.0'),
         'is_superadmin': is_superadmin,
         'is_lead_auditor': bool(is_auth and getattr(user, 'is_lead_auditor', False)),
         'is_audit_assistant': bool(is_auth and getattr(user, 'is_audit_assistant', False)),
@@ -288,7 +288,7 @@ def update_context(request):
     from django.conf import settings
 
     empty = {
-        'app_version': getattr(settings, 'APP_VERSION', '4.0.0'),
+        'app_version': getattr(settings, 'APP_VERSION', '4.1.0'),
         'update_status': None,
         'update_available': False,
         'show_update_prompt': False,
@@ -314,7 +314,7 @@ def update_context(request):
             dismissed = getattr(pref, 'dismissed_update_version', '') if pref else ''
         show_prompt = bool(update_available and latest and latest != dismissed)
         return {
-            'app_version': getattr(settings, 'APP_VERSION', '4.0.0'),
+            'app_version': getattr(settings, 'APP_VERSION', '4.1.0'),
             'update_status': status,
             'update_available': update_available,
             'show_update_prompt': show_prompt,
