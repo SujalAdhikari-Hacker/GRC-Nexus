@@ -91,6 +91,7 @@ INSTALLED_APPS = [
     'threatintel',
     'tickets',
     'incidents',
+    'ai_assistant',
 ]
 
 MIDDLEWARE = [
@@ -529,3 +530,7 @@ LOGGING = {
         },
     },
 }
+
+# GRC Nexus Hybrid-RAG AI Engine microservice
+AI_SERVICE_URL = config('AI_SERVICE_URL', default='http://ai:8001')
+AI_SERVICE_TIMEOUT = config('AI_SERVICE_TIMEOUT', default=60, cast=int)

@@ -34,6 +34,7 @@ urlpatterns = [
     path('threat-intel/', include('threatintel.urls')),
     path('tickets/', include('tickets.urls')),
     path('incidents/', include('incidents.urls')),
+    path('ai/', include('ai_assistant.urls')),
 
     path('favicon.ico', RedirectView.as_view(url='/static/img/favicon.svg', permanent=True)),
 ]

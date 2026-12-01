@@ -101,6 +101,9 @@
                 {% if update_available %}<span class="sidebar-badge sidebar-badge-amber" title="New GitHub release available">New</span>{% endif %}
             </a>
             {% endif %}
+            <a href="{% url 'ai_assistant:index' %}" class="sidebar-link d-flex {% if ns == 'ai_assistant' %}active{% endif %}">
+                <i class="bi bi-stars"></i><span>AI Co-Pilot</span>
+            </a>
 
             <div class="sidebar-section-head">System</div>
             <a href="{% url 'core:settings' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'settings' %}active{% endif %}">
@@ -137,6 +140,9 @@
             <div class="sidebar-section-head">Workspace</div>
             <a href="{% url 'core:dashboard' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'dashboard' %}active{% endif %}">
                 <i class="bi bi-grid-1x2"></i><span>{% if is_compliance_officer %}Compliance Portal{% else %}GRC Overview{% endif %}</span>
+            </a>
+            <a href="{% url 'ai_assistant:index' %}" class="sidebar-link d-flex {% if ns == 'ai_assistant' %}active{% endif %}">
+                <i class="bi bi-stars"></i><span>AI Co-Pilot</span>
             </a>
             <a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener" class="sidebar-link d-flex">
                 <i class="bi bi-file-earmark-pdf"></i><span>Executive Report</span>

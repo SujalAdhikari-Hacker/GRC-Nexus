@@ -1,0 +1,498 @@
+{% extends "base.html" %}
+{% block title %}AI Co-Pilot{% endblock %}
+{% block meta_description %}GRC Nexus Hybrid-RAG AI Co-Pilot: 9-framework policy search, deterministic risk scoring, and one-click Risk Register drafting.{% endblock %}
+{% block breadcrumb %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb mb-0">
+    <li class="breadcrumb-item">Intelligence</li>
+    <li class="breadcrumb-item active">AI Co-Pilot</li>
+  </ol>
+</nav>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <div>
+        <h4 class="mb-0"><i class="bi bi-stars text-primary"></i> GRC Nexus AI Co-Pilot</h4>
+        <small class="text-muted">
+            Hybrid-RAG Policy Assistant (ChromaDB + BM25 + Cross-Encoder) &middot; Deterministic CIA Risk Scoring
+        </small>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <span class="badge {% if ai_health.online and ai_health.kb_ready %}bg-success-subtle text-success-emphasis border{% else %}bg-warning-subtle text-warning-emphasis border{% endif %}" id="aiEngineBadge">
+            <i class="bi bi-cpu"></i>
+            {% if ai_health.online and ai_health.kb_ready %}
+                AI Online &middot; {{ ai_health.chunk_count }} chunks
+            {% elif ai_health.online %}
+                AI Initializing
+            {% else %}
+                AI Offline / Starting
+            {% endif %}
+        </span>
+        <span class="badge bg-light text-dark border">
+            <i class="bi bi-buildings"></i> {{ grc_context.organization_name }}
+        </span>
+        <span class="badge bg-light text-dark border">
+            Assets: {{ grc_context.assets_count }} &middot; Open Findings: {{ grc_context.findings_open }} &middot; Active Risks: {{ grc_context.risks_active }}
+        </span>
+    </div>
+</div>
+
+<ul class="nav nav-tabs mb-3" id="aiTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="tab-chat-btn" data-bs-toggle="tab" data-bs-target="#tab-chat" type="button" role="tab">
+            <i class="bi bi-chat-dots"></i> AI Co-Pilot Chat
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="tab-policies-btn" data-bs-toggle="tab" data-bs-target="#tab-policies" type="button" role="tab">
+            <i class="bi bi-book"></i> Knowledge Base ({{ ai_policies|length }})
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="tab-matrix-btn" data-bs-toggle="tab" data-bs-target="#tab-matrix" type="button" role="tab">
+            <i class="bi bi-calculator"></i> Deterministic Risk Calculator
+        </button>
+    </li>
+</ul>
+
+<div class="tab-content">
+    {# ================= TAB 1: CHAT ================= #}
+    <div class="tab-pane fade show active" id="tab-chat" role="tabpanel">
+        <div class="row g-3">
+            <div class="col-lg-8">
+                <div class="card">
+                    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                        <strong><i class="bi bi-robot text-primary"></i> Security &amp; Compliance Conversation</strong>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="clearChatBtn">
+                            <i class="bi bi-trash"></i> Reset Chat
+                        </button>
+                    </div>
+                    <div class="card-body" id="chatMessages" style="height: 470px; overflow-y: auto;">
+                        <div class="mb-3 p-3 rounded border bg-body-tertiary">
+                            <div class="small fw-semibold text-primary mb-1"><i class="bi bi-stars"></i> GRC Nexus AI Co-Pilot</div>
+                            <div class="small">
+                                Connected to <strong>9 Compliance Frameworks</strong> (ISO 27001, ISO 42001, NIST CSF 2.0, CIS Controls v8, SOC 2, COBIT 2019, CMMC 2.0, NRB Cyber Resilience &amp; AI Guidelines) and your live tenant workspace (<strong>{{ grc_context.organization_name }}</strong>).
+                                Ask a compliance question, request your live posture summary, or paste a security finding to generate a risk score and 1-click Risk Register draft.
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card-footer bg-white">
+                        <form id="aiChatForm" class="d-flex gap-2">
+                            <textarea id="aiChatInput" class="form-control" rows="2" placeholder="Ask about ISO 27001 controls, paste a vulnerability finding for risk scoring, or ask 'What is our security posture?'" required></textarea>
+                            <button type="submit" class="btn btn-primary px-4 text-nowrap" id="aiSendBtn">
+                                <i class="bi bi-send"></i> Send
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-4">
+                <div class="card mb-3">
+                    <div class="card-header bg-white"><strong><i class="bi bi-lightning"></i> Quick Prompts</strong></div>
+                    <div class="list-group list-group-flush">
+                        {% for p in preset_prompts %}
+                        <button type="button" class="list-group-item list-group-item-action preset-prompt-btn" data-prompt="{{ p.prompt }}">
+                            <div class="small fw-semibold">{{ p.title }}</div>
+                            <div class="text-muted" style="font-size:0.75rem;">{{ p.category }}</div>
+                        </button>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header bg-white"><strong><i class="bi bi-activity"></i> Live Workspace Context</strong></div>
+                    <ul class="list-group list-group-flush small">
+                        <li class="list-group-item d-flex justify-content-between"><span>Active Organization</span><strong>{{ grc_context.organization_name }}</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Active Assets</span><strong>{{ grc_context.assets_count }}</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Open Findings (Critical)</span><strong>{{ grc_context.findings_open }} ({{ grc_context.findings_critical }})</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Open Risks (Breached)</span><strong>{{ grc_context.risks_active }} ({{ grc_context.risks_breached }})</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Controls Implemented</span><strong>{{ grc_context.controls_implemented }} / {{ grc_context.controls_total }}</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Avg Readiness</span><strong>{{ grc_context.avg_readiness }}%</strong></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {# ================= TAB 2: KNOWLEDGE BASE ================= #}
+    <div class="tab-pane fade" id="tab-policies" role="tabpanel">
+        <div class="card">
+            <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <strong><i class="bi bi-database"></i> Indexed Regulatory &amp; Security Frameworks</strong>
+                    <span class="text-muted small ms-2">{{ ai_health.chunk_count|default:"0" }} searchable chunks</span>
+                </div>
+                <div class="d-flex gap-2">
+                    <input type="text" id="kbSearchInput" class="form-control form-control-sm" placeholder="Filter frameworks...">
+                    {% if is_superadmin %}
+                    <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" id="reloadKbBtn">
+                        <i class="bi bi-arrow-repeat"></i> Re-index KB
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0" id="kbTable">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Code</th>
+                            <th>Framework Title</th>
+                            <th>Category</th>
+                            <th>Owner Role</th>
+                            <th>Source</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for pol in ai_policies %}
+                        <tr class="kb-row">
+                            <td><code>{{ pol.code }}</code></td>
+                            <td><strong>{{ pol.title }}</strong></td>
+                            <td><span class="badge bg-light text-dark border">{{ pol.category }}</span></td>
+                            <td class="small text-muted">{{ pol.owner_role }}</td>
+                            <td class="small"><code>{{ pol.filename }}</code></td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="5" class="text-center text-muted py-4">Policy catalog will appear once the AI service finishes initializing.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    {# ================= TAB 3: RISK CALCULATOR ================= #}
+    <div class="tab-pane fade" id="tab-matrix" role="tabpanel">
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <div class="card">
+                    <div class="card-header bg-white"><strong><i class="bi bi-sliders"></i> CIA &amp; Exposure Inputs</strong></div>
+                    <div class="card-body">
+                        <form id="riskCalcForm">
+                            <div class="row g-3 mb-3">
+                                <div class="col-6">
+                                    <label class="form-label small fw-semibold" for="calcC">Confidentiality (1-5)</label>
+                                    <input type="number" class="form-control" id="calcC" min="1" max="5" value="4" required>
+                                </div>
+                                <div class="col-6">
+                                    <label class="form-label small fw-semibold" for="calcI">Integrity (1-5)</label>
+                                    <input type="number" class="form-control" id="calcI" min="1" max="5" value="4" required>
+                                </div>
+                                <div class="col-6">
+                                    <label class="form-label small fw-semibold" for="calcA">Availability (1-5)</label>
+                                    <input type="number" class="form-control" id="calcA" min="1" max="5" value="3" required>
+                                </div>
+                                <div class="col-6">
+                                    <label class="form-label small fw-semibold" for="calcL">Base Likelihood (1-5)</label>
+                                    <input type="number" class="form-control" id="calcL" min="1" max="5" value="3" required>
+                                </div>
+                            </div>
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="checkbox" id="calcInternet" checked>
+                                <label class="form-check-label small" for="calcInternet">Internet-facing exposure (+1 likelihood multiplier)</label>
+                            </div>
+                            <div class="form-check mb-3">
+                                <input class="form-check-input" type="checkbox" id="calcCustomer">
+                                <label class="form-check-label small" for="calcCustomer">Customer PII / Cardholder Data (+1 likelihood multiplier)</label>
+                            </div>
+                            <button type="submit" class="btn btn-dark"><i class="bi bi-calculator"></i> Evaluate Deterministic Risk</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-header bg-white"><strong><i class="bi bi-shield-exclamation"></i> Calculated Risk Result</strong></div>
+                    <div class="card-body" id="riskCalcResult">
+                        <p class="text-muted small mb-0">Submit CIA impact and likelihood parameters to compute deterministic risk score (1–25), risk band, and remediation SLA.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script nonce="{{ csp_nonce }}">
+(function () {
+    var csrfMeta = document.body.getAttribute('hx-headers');
+    var csrfToken = '';
+    try {
+        csrfToken = JSON.parse(csrfMeta || '{}')['X-CSRFToken'] || '';
+    } catch (e) {}
+
+    var chatBox = document.getElementById('chatMessages');
+    var chatForm = document.getElementById('aiChatForm');
+    var chatInput = document.getElementById('aiChatInput');
+    var sendBtn = document.getElementById('aiSendBtn');
+    var clearBtn = document.getElementById('clearChatBtn');
+    var history = [];
+
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function renderSafeMarkdown(raw) {
+        var text = escapeHtml(raw);
+        text = text.replace(/`([^`]+)`/g, '<code>$1</code>');
+        text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        text = text.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+        text = text.replace(/^### (.+)$/gm, '<div class="fw-bold fs-6 mt-2 mb-1">$1</div>');
+        text = text.replace(/^- (.+)$/gm, '<li>$1</li>');
+        text = text.replace(/\n/g, '<br>');
+        return text;
+    }
+
+    function scrollBottom() {
+        chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function appendUserBubble(text) {
+        var wrap = document.createElement('div');
+        wrap.className = 'mb-3 d-flex justify-content-end';
+        wrap.innerHTML = '<div class="p-3 rounded bg-primary text-white small" style="max-width:85%;">' + renderSafeMarkdown(text) + '</div>';
+        chatBox.appendChild(wrap);
+        scrollBottom();
+    }
+
+    function appendAssistantBubble(payload) {
+        var wrap = document.createElement('div');
+        wrap.className = 'mb-3 p-3 rounded border bg-body-tertiary small';
+
+        var html = '<div class="d-flex justify-content-between align-items-center mb-1">' +
+            '<span class="fw-semibold text-primary"><i class="bi bi-stars"></i> GRC Nexus AI</span>' +
+            '<span class="badge bg-light text-dark border">' + escapeHtml(payload.intent || 'policy_query') + '</span>' +
+            '</div>';
+        html += '<div class="mb-2">' + renderSafeMarkdown(payload.reply || '') + '</div>';
+
+        if (payload.risk_score) {
+            var rs = payload.risk_score;
+            var badgeCls = rs.risk_band === 'CRITICAL' ? 'bg-danger' : (rs.risk_band === 'HIGH' ? 'bg-warning text-dark' : 'bg-info text-dark');
+            html += '<div class="p-2 rounded border bg-white mb-2">' +
+                '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+                '<strong>Deterministic Risk Score: <span class="badge ' + badgeCls + '">' + rs.risk_score + '/25 (' + escapeHtml(rs.risk_band) + ')</span></strong>' +
+                '<span>CIA: ' + rs.confidentiality + '/' + rs.integrity + '/' + rs.availability + ' &middot; Likelihood: ' + rs.likelihood + '/5 &middot; SLA: <strong>' + rs.sla_days + 'd</strong></span>' +
+                '</div></div>';
+        }
+
+        if (payload.risk_register_draft) {
+            var draft = payload.risk_register_draft;
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-sm btn-outline-danger mb-2';
+            btn.innerHTML = '<i class="bi bi-plus-circle"></i> Stage to Risk Register';
+            btn.addEventListener('click', function () {
+                btn.disabled = true;
+                btn.textContent = 'Staging...';
+                var params = new URLSearchParams({
+                    title: draft.title || 'AI Security Finding Risk',
+                    description: draft.description || '',
+                    likelihood: String(draft.likelihood || 3),
+                    impact: String(draft.impact_overall || 3),
+                    treatment_strategy: draft.recommended_treatment || 'mitigate'
+                });
+                fetch('{% url "ai_assistant:stage_risk" %}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-CSRFToken': csrfToken
+                    },
+                    body: params.toString()
+                })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                    if (res.ok) {
+                        btn.className = 'btn btn-sm btn-success mb-2';
+                        btn.innerHTML = '<i class="bi bi-check2"></i> Staged';
+                        var link = document.createElement('a');
+                        link.href = res.risk_url;
+                        link.className = 'btn btn-sm btn-outline-dark ms-2 mb-2';
+                        link.textContent = 'View Risk ->';
+                        btn.parentNode.insertBefore(link, btn.nextSibling);
+                    } else {
+                        btn.disabled = false;
+                        btn.textContent = res.error || 'Failed to stage';
+                    }
+                })
+                .catch(function () {
+                    btn.disabled = false;
+                    btn.textContent = 'Error staging risk';
+                });
+            });
+            wrap.innerHTML = html;
+            var draftBar = document.createElement('div');
+            draftBar.appendChild(btn);
+            wrap.appendChild(draftBar);
+        } else {
+            wrap.innerHTML = html;
+        }
+
+        if (payload.citations && payload.citations.length) {
+            var citWrap = document.createElement('div');
+            citWrap.className = 'mt-2 pt-2 border-top';
+            var citHtml = '<div class="fw-semibold text-muted mb-1"><i class="bi bi-journal-bookmark"></i> Policy Citations (' + payload.citations.length + ')</div>';
+            payload.citations.slice(0, 4).forEach(function (c) {
+                citHtml += '<div class="small text-muted mb-1"><code>' + escapeHtml(c.citation) + '</code> &mdash; ' + escapeHtml((c.content || '').slice(0, 140)) + '...</div>';
+            });
+            citWrap.innerHTML = citHtml;
+            wrap.appendChild(citWrap);
+        }
+
+        chatBox.appendChild(wrap);
+        scrollBottom();
+    }
+
+    function sendMessage(msgText) {
+        var clean = (msgText || '').trim();
+        if (!clean) return;
+        appendUserBubble(clean);
+        sendBtn.disabled = true;
+        sendBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+
+        var params = new URLSearchParams({
+            message: clean,
+            history_json: JSON.stringify(history.slice(-10))
+        });
+
+        fetch('{% url "ai_assistant:chat" %}', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-CSRFToken': csrfToken
+            },
+            body: params.toString()
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+            if (res.ok && res.data) {
+                history.push({role: 'user', content: clean});
+                history.push({role: 'assistant', content: res.data.reply || ''});
+                appendAssistantBubble(res.data);
+            } else {
+                appendAssistantBubble({reply: res.error || 'AI service returned an error.', intent: 'error'});
+            }
+        })
+        .catch(function () {
+            appendAssistantBubble({reply: 'Unable to reach AI service right now.', intent: 'offline'});
+        })
+        .finally(function () {
+            sendBtn.disabled = false;
+            sendBtn.innerHTML = '<i class="bi bi-send"></i> Send';
+        });
+    }
+
+    if (chatForm) {
+        chatForm.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var val = chatInput.value;
+            chatInput.value = '';
+            sendMessage(val);
+        });
+    }
+
+    if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+            history = [];
+            while (chatBox.children.length > 1) {
+                chatBox.removeChild(chatBox.lastChild);
+            }
+        });
+    }
+
+    document.querySelectorAll('.preset-prompt-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            sendMessage(btn.getAttribute('data-prompt') || '');
+        });
+    });
+
+    var kbSearch = document.getElementById('kbSearchInput');
+    if (kbSearch) {
+        kbSearch.addEventListener('input', function () {
+            var q = kbSearch.value.trim().toLowerCase();
+            document.querySelectorAll('.kb-row').forEach(function (row) {
+                row.style.display = row.textContent.toLowerCase().indexOf(q) !== -1 ? '' : 'none';
+            });
+        });
+    }
+
+    var reloadBtn = document.getElementById('reloadKbBtn');
+    if (reloadBtn) {
+        reloadBtn.addEventListener('click', function () {
+            reloadBtn.disabled = true;
+            reloadBtn.textContent = 'Re-indexing...';
+            fetch('{% url "ai_assistant:kb_reload" %}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-CSRFToken': csrfToken
+                },
+                body: ''
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                reloadBtn.disabled = false;
+                reloadBtn.innerHTML = res.ok
+                    ? '<i class="bi bi-check2"></i> Indexed ' + (res.data.chunk_count || 0) + ' chunks'
+                    : '<i class="bi bi-exclamation-triangle"></i> Reload failed';
+            })
+            .catch(function () {
+                reloadBtn.disabled = false;
+                reloadBtn.textContent = 'Reload failed';
+            });
+        });
+    }
+
+    var calcForm = document.getElementById('riskCalcForm');
+    var calcResult = document.getElementById('riskCalcResult');
+    if (calcForm) {
+        calcForm.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var params = new URLSearchParams({
+                confidentiality: document.getElementById('calcC').value,
+                integrity: document.getElementById('calcI').value,
+                availability: document.getElementById('calcA').value,
+                likelihood: document.getElementById('calcL').value,
+                is_internet_facing: document.getElementById('calcInternet').checked ? '1' : '0',
+                is_customer_data: document.getElementById('calcCustomer').checked ? '1' : '0'
+            });
+            fetch('{% url "ai_assistant:risk_evaluate" %}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-CSRFToken': csrfToken
+                },
+                body: params.toString()
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (!res.ok || !res.data) {
+                    calcResult.innerHTML = '<div class="alert alert-danger small mb-0">' + escapeHtml(res.error || 'Error computing score.') + '</div>';
+                    return;
+                }
+                var d = res.data;
+                var cls = d.risk_band === 'CRITICAL' ? 'bg-danger' : (d.risk_band === 'HIGH' ? 'bg-warning text-dark' : 'bg-info text-dark');
+                calcResult.innerHTML =
+                    '<div class="d-flex justify-content-between align-items-center mb-3">' +
+                    '<span class="h4 mb-0">' + d.risk_score + ' / 25</span>' +
+                    '<span class="badge ' + cls + ' fs-6">' + escapeHtml(d.risk_band) + '</span>' +
+                    '</div>' +
+                    '<ul class="list-group list-group-flush small">' +
+                    '<li class="list-group-item d-flex justify-content-between"><span>Overall Impact (CIA blend)</span><strong>' + d.impact_overall + ' / 5</strong></li>' +
+                    '<li class="list-group-item d-flex justify-content-between"><span>Adjusted Likelihood</span><strong>' + d.likelihood + ' / 5</strong></li>' +
+                    '<li class="list-group-item d-flex justify-content-between"><span>Target Remediation SLA</span><strong>' + d.sla_days + ' days</strong></li>' +
+                    '<li class="list-group-item d-flex justify-content-between"><span>Formula</span><code>' + escapeHtml(d.formula) + '</code></li>' +
+                    '</ul>';
+            })
+            .catch(function () {
+                calcResult.innerHTML = '<div class="alert alert-danger small mb-0">AI calculator offline.</div>';
+            });
+        });
+    }
+})();
+</script>
+{% endblock %}

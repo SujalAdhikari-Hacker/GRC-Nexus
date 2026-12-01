@@ -19,6 +19,24 @@ services:
       retries: 12
     restart: unless-stopped
 
+  ai:
+    build: ./ai_engine
+    env_file:
+      - .env
+    environment:
+      - AI_DATA_DIR=/app/data
+      - AI_POLICIES_DIR=/app/policies
+      - HF_HOME=/app/hf_cache
+    volumes:
+      - ai_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3).read()\""]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    restart: unless-stopped
+
   web:
     build: ./app
     # Production server. For hot-reloading local development replace this with:
@@ -36,9 +54,13 @@ services:
       - media_data:/app/media
     ports:
       - "8000:8000"
+    environment:
+      - AI_SERVICE_URL=http://ai:8001
     depends_on:
       db:
         condition: service_healthy
+      ai:
+        condition: service_started
     env_file:
       - .env
     healthcheck:
@@ -52,3 +74,4 @@ services:
 volumes:
   postgres_data:
   media_data:
+  ai_data:
