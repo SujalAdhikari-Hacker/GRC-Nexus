@@ -55,7 +55,7 @@
                     <th scope="col">Organizations</th>
                     <th scope="col" class="text-center">Role</th>
                     <th scope="col" class="text-center">Active</th>
-                    {% if user.is_superuser %}<th scope="col" class="text-end">Actions</th>{% endif %}
+                    {% if user.is_superuser %}<th scope="col" class="text-center">2FA</th><th scope="col" class="text-end">Actions</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -82,8 +82,21 @@
                         {% else %}<i class="bi bi-x-circle-fill text-danger" title="Suspended / Inactive"></i>{% endif %}
                     </td>
                     {% if user.is_superuser %}
+                    <td class="text-center">
+                        {% if u.mfa and u.mfa.enabled %}
+                            <span class="badge bg-success">Enabled</span>
+                        {% else %}
+                            <span class="text-muted small">Off</span>
+                        {% endif %}
+                    </td>
                     <td class="text-end text-nowrap">
                         <div class="d-inline-flex gap-1">
+                            {% if u.mfa and u.mfa.enabled %}
+                            <form method="post" action="{% url 'core:user_remove_mfa' u.pk %}" class="m-0">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-sm btn-outline-warning py-0 px-2" title="Remove 2FA for {{ u.username }}" aria-label="Remove 2FA for {{ u.username }}"><i class="bi bi-shield-x"></i></button>
+                            </form>
+                            {% endif %}
                             <form method="post" action="{% url 'core:user_revoke_sessions' u.pk %}" class="m-0">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" title="Sign out all active devices for {{ u.username }}" aria-label="Sign out all active devices for {{ u.username }}"><i class="bi bi-box-arrow-right"></i></button>
@@ -94,7 +107,7 @@
                     {% endif %}
                 </tr>
             {% empty %}
-                <tr><td colspan="{% if user.is_superuser %}7{% else %}6{% endif %}" class="text-center text-muted py-4">No users match your filters.</td></tr>
+                <tr><td colspan="{% if user.is_superuser %}8{% else %}6{% endif %}" class="text-center text-muted py-4">No users match your filters.</td></tr>
             {% endfor %}
             </tbody>
         </table>

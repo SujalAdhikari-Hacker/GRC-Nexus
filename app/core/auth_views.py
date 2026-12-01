@@ -150,3 +150,49 @@ def user_reset_password(request, pk):
         'edited_user': target,
         'password_form': pw_form,
     })
+
+
+@login_required
+@require_POST
+def user_remove_mfa(request, pk):
+    """Superuser-only: remove two-factor authentication for a user account."""
+    if not request.user.is_superuser:
+        raise PermissionDenied('Only superadmins can remove another user\'s two-factor authentication.')
+    from django.utils.http import url_has_allowed_host_and_scheme
+    from .audit_log import record_audit_event
+    from .models import UserMFA
+
+    target = get_object_or_404(real_users(), pk=pk)
+    deleted_count, _ = UserMFA.objects.filter(user=target).delete()
+    if deleted_count:
+        if target.pk == request.user.pk:
+            request.session['mfa_verified'] = True
+        else:
+            target.revoke_sessions()
+        record_audit_event(
+            action='deleted',
+            actor=request.user,
+            app_label='core',
+            model_name='usermfa',
+            model_label='Two-Factor Auth',
+            object_id=str(target.pk),
+            object_repr=target.username,
+            record_department=getattr(getattr(target, 'department', None), 'name', '') or '',
+            summary=f'{request.user.username} removed two-factor authentication for {target.username}.',
+            request=request,
+        )
+        messages.success(
+            request,
+            f'Two-factor authentication has been removed for {target.username}.',
+        )
+    else:
+        messages.info(request, f'{target.username} does not have two-factor authentication enabled.')
+
+    next_url = (request.POST.get('next') or '').strip()
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(next_url)
+    return redirect('core:users_list')

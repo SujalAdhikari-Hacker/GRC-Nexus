@@ -45,6 +45,36 @@
         </div>
         {% if form.instance.pk and password_form %}
         <div class="card mt-3">
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <strong>Two-Factor Auth (2FA)</strong>
+                {% if target_mfa %}
+                    <span class="badge bg-success">Enabled</span>
+                {% else %}
+                    <span class="badge bg-secondary">Off</span>
+                {% endif %}
+            </div>
+            <div class="card-body small">
+                {% if target_mfa %}
+                    <p class="text-muted mb-2">
+                        Enabled {{ target_mfa.confirmed_at|date:"Y-m-d H:i"|default:"—" }}.
+                        Use below if the user lost their authenticator device and backup codes.
+                    </p>
+                    <form method="post" action="{% url 'core:user_remove_mfa' form.instance.pk %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="next" value="{% url 'core:user_update' form.instance.pk %}">
+                        <button type="submit" class="btn btn-outline-danger btn-sm">
+                            <i class="bi bi-shield-x"></i> Remove 2FA for User
+                        </button>
+                    </form>
+                {% else %}
+                    <p class="text-muted mb-0">
+                        This user has not opted in to 2FA. They can enable it anytime from
+                        Settings &rarr; Two-factor authentication.
+                    </p>
+                {% endif %}
+            </div>
+        </div>
+        <div class="card mt-3">
             <div class="card-header bg-white"><strong>Reset password</strong></div>
             <div class="card-body">
                 <form method="post" action="{% url 'core:user_reset_password' form.instance.pk %}">

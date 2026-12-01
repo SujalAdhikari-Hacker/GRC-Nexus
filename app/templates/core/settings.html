@@ -235,9 +235,8 @@
                 <li class="list-group-item d-flex justify-content-between">
                     <span class="text-muted">Role</span>
                     <span>
-                        {% if user.is_superuser %}<span class="badge bg-danger">Superadmin</span>
-                        {% elif user.is_hod %}<span class="badge bg-info text-dark">HOD</span>
-                        {% else %}<span class="badge bg-secondary">User</span>{% endif %}
+                        {% if user.is_superadmin %}<span class="badge bg-danger">Superadmin</span>
+                        {% else %}<span class="badge bg-primary">{{ user.role_label }}</span>{% endif %}
                     </span>
                 </li>
                 <li class="list-group-item d-flex justify-content-between">
@@ -262,20 +261,25 @@
                     </div>
                     <a href="{% url 'password_change' %}" class="btn btn-sm btn-outline-dark">Change</a>
                 </li>
-                <li class="list-group-item d-flex justify-content-between align-items-center">
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
                     <div>
                         <strong>Two-factor authentication</strong>
                         <div class="small text-muted">
-                            {% if user.mfa.enabled %}
+                            {% if user_mfa_enabled %}
                                 <span class="text-success"><i class="bi bi-shield-check"></i> Enabled</span>
                             {% else %}
-                                Not enabled
+                                Optional TOTP authenticator protection
                             {% endif %}
                         </div>
                     </div>
-                    <a href="{% url 'core:mfa_setup' %}" class="btn btn-sm btn-outline-dark">
-                        {% if user.mfa.enabled %}Manage{% else %}Enable{% endif %}
-                    </a>
+                    <div class="d-flex flex-wrap gap-1 justify-content-end">
+                        {% if user_mfa_enabled %}
+                            <a href="{% url 'core:mfa_setup' %}" class="btn btn-sm btn-outline-dark">Manage</a>
+                            <a href="{% url 'core:mfa_setup' %}#remove-2fa" class="btn btn-sm btn-outline-danger">Remove 2FA</a>
+                        {% else %}
+                            <a href="{% url 'core:mfa_setup' %}" class="btn btn-sm btn-primary text-nowrap">Enable 2FA</a>
+                        {% endif %}
+                    </div>
                 </li>
                 <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
                     <div>
@@ -322,7 +326,7 @@
                 </li>
                 {% endif %}
                 <li class="list-group-item d-flex justify-content-between"><span class="text-muted">App</span><span>GRC Nexus</span></li>
-                <li class="list-group-item d-flex justify-content-between"><span class="text-muted">Version</span><code>v3.3.0</code></li>
+                <li class="list-group-item d-flex justify-content-between"><span class="text-muted">Version</span><code>v{{ app_version }}</code></li>
                 <li class="list-group-item d-flex justify-content-between"><span class="text-muted">Server timezone</span><code>{{ server_timezone }}</code></li>
                 <li class="list-group-item d-flex justify-content-between"><span class="text-muted">Your timezone</span><code>{{ user_timezone }}</code></li>
             </ul>

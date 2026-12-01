@@ -2576,10 +2576,12 @@ class SearchDeleteAndSettingsFixTests(TestCase):
         rendered = tpl.render(Context({'dt': _dt.date(2026, 1, 15)}))
         self.assertEqual(rendered, '2026-01-15')
 
+        from django.conf import settings as dj_settings
+
         self.client.force_login(self.hod)
         resp = self.client.get(reverse('core:settings'))
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'v3.3.0')
+        self.assertContains(resp, f'v{dj_settings.APP_VERSION}')
         self.assertNotContains(resp, 'Today prints as: <code>Y-m-d</code>')
 
         help_text = PolicyForm().fields['content'].help_text

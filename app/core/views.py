@@ -477,13 +477,13 @@ class UserListView(HODOrSuperuserMixin, ListView):
             )
             if active_org.created_by_auditor_id:
                 member_ids.append(active_org.created_by_auditor_id)
-            qs = real_users().filter(pk__in=member_ids).select_related('department').prefetch_related(
+            qs = real_users().filter(pk__in=member_ids).select_related('department', 'mfa').prefetch_related(
                 'groups', 'organization_memberships__organization'
             )
         else:
             qs = scope_queryset(
                 real_users(), self.request.user, field='department'
-            ).select_related('department').prefetch_related(
+            ).select_related('department', 'mfa').prefetch_related(
                 'groups', 'organization_memberships__organization'
             )
         q = search_query(self.request.GET.get('q', ''))
@@ -562,10 +562,16 @@ class UserUpdateView(SuperuserOnlyMixin, UpdateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        if 'password_form' not in ctx and getattr(self, 'object', None):
-            from django.contrib.auth.forms import SetPasswordForm
+        if getattr(self, 'object', None):
+            from .models import UserMFA
 
-            ctx['password_form'] = SetPasswordForm(self.object)
+            if 'password_form' not in ctx:
+                from django.contrib.auth.forms import SetPasswordForm
+
+                ctx['password_form'] = SetPasswordForm(self.object)
+            ctx['target_mfa'] = UserMFA.objects.filter(
+                user=self.object, enabled=True
+            ).first()
         return ctx
 
 

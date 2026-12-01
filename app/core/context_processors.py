@@ -260,6 +260,14 @@ def tenant_context(request):
         )
     )
 
+    user_mfa_enabled = False
+    if is_auth:
+        try:
+            from core.models import UserMFA
+            user_mfa_enabled = UserMFA.objects.filter(user=user, enabled=True).exists()
+        except Exception:
+            user_mfa_enabled = False
+
     return {
         'active_organization': active_org,
         'accessible_organizations': accessible_orgs,
@@ -271,6 +279,7 @@ def tenant_context(request):
         'is_audit_assistant': bool(is_auth and getattr(user, 'is_audit_assistant', False)),
         'is_compliance_officer': is_comp_officer,
         'can_final_approve': bool(is_auth and getattr(user, 'can_final_approve', False)),
+        'user_mfa_enabled': user_mfa_enabled,
     }
 
 

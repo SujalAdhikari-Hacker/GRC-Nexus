@@ -87,3 +87,9 @@ def generate_backup_codes(count=10):
 
 def normalize_backup_code(code):
     return (code or '').strip().replace(' ', '').replace('-', '').upper()
+
+
+def build_qr_svg(uri):
+    """Render an offline inline SVG QR code for an ``otpauth://`` URI."""
+    from .qr import qr_svg
+    return qr_svg(uri, box_px=4, quiet_modules=3, label='Two-factor authentication QR code')

@@ -369,6 +369,10 @@
                         <div class="user-menu-divider"></div>
                         {% endif %}
                         <a href="{% url 'password_change' %}" class="user-menu-item"><i class="bi bi-key"></i><span>Change Password</span></a>
+                        <a href="{% url 'core:mfa_setup' %}" class="user-menu-item d-flex justify-content-between align-items-center">
+                            <span><i class="bi bi-shield-check"></i> Two-Factor Auth (2FA)</span>
+                            {% if user_mfa_enabled %}<span class="badge bg-success-subtle text-success-emphasis">ON</span>{% endif %}
+                        </a>
                         <form class="m-0" method="post" action="{% url 'logout' %}">
                             {% csrf_token %}
                             <button type="submit" class="user-menu-item danger"><i class="bi bi-box-arrow-right"></i><span>Sign out</span></button>

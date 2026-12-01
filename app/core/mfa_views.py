@@ -11,13 +11,22 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from .input_validation import text
+from .audit_log import record_audit_event
+from .input_validation import InvalidInput, text
 from .mfa import (
-    build_otpauth_uri, generate_backup_codes, generate_secret,
+    build_otpauth_uri, build_qr_svg, generate_backup_codes, generate_secret,
     normalize_backup_code, verify_totp,
 )
 from .models import UserMFA
 from .rate_limit import FailureBackoff, client_ip
+
+
+def _default_landing_url(user):
+    if getattr(user, 'is_superadmin', False):
+        return reverse('core:platform_dashboard')
+    if getattr(user, 'is_auditor', False):
+        return reverse('core:portfolio')
+    return reverse('core:dashboard')
 
 
 def _safe_next(request):
@@ -36,7 +45,7 @@ def _safe_next(request):
         )
     ):
         return candidate
-    return reverse('core:dashboard')
+    return _default_landing_url(getattr(request, 'user', None))
 
 
 def _mfa_backoffs(request):
@@ -84,7 +93,14 @@ def _code(request, field='code'):
     # code, and stops a huge value from reaching the verifier.
     return text(
         request.POST.get(field, ''), field, 32,
-        allow_blank=False, strip=True,
+        allow_blank=True, strip=True,
+    )
+
+
+def _password_input(request, field='password'):
+    return text(
+        request.POST.get(field, ''), field, 4096,
+        allow_blank=True,
     )
 
 
@@ -102,6 +118,37 @@ def _consume_backup_code(mfa, code):
     return False
 
 
+def _audit_mfa(request, action, target_user, summary):
+    try:
+        record_audit_event(
+            action=action,
+            actor=request.user,
+            app_label='core',
+            model_name='usermfa',
+            model_label='Two-Factor Auth',
+            object_id=str(target_user.pk),
+            object_repr=target_user.username,
+            record_department=getattr(getattr(target_user, 'department', None), 'name', '') or '',
+            organization=getattr(request, 'organization', None),
+            summary=summary,
+            request=request,
+        )
+    except Exception:
+        pass
+
+
+def _setup_context(request, mfa):
+    uri = build_otpauth_uri(
+        mfa.secret, request.user.get_username(), settings.MFA_ISSUER
+    )
+    return {
+        'mfa': mfa,
+        'otpauth_uri': uri,
+        'qr_svg': build_qr_svg(uri),
+        'secret': mfa.secret,
+    }
+
+
 @login_required
 @never_cache
 def mfa_setup(request):
@@ -113,22 +160,28 @@ def mfa_setup(request):
         mfa.save(update_fields=['secret'])
 
     if request.method == 'POST' and not mfa.enabled:
+        if request.POST.get('action') == 'reset_secret':
+            mfa.secret = generate_secret()
+            mfa.save(update_fields=['secret'])
+            messages.info(request, 'Generated a fresh authenticator setup key.')
+            return render(request, 'core/mfa_setup.html', _setup_context(request, mfa))
+
         wait = _mfa_wait(request)
         if wait:
             messages.error(
                 request,
                 'Too many incorrect codes. Wait a few minutes and try again.',
             )
-            return render(request, 'core/mfa_setup.html', {
-                'mfa': mfa,
-                'otpauth_uri': build_otpauth_uri(
-                    mfa.secret, request.user.get_username(), settings.MFA_ISSUER
-                ),
-                'secret': mfa.secret,
-                'retry_after': wait,
-            }, status=429)
-        code = _code(request)
-        if verify_totp(mfa.secret, code):
+            ctx = _setup_context(request, mfa)
+            ctx['retry_after'] = wait
+            return render(request, 'core/mfa_setup.html', ctx, status=429)
+
+        try:
+            code = _code(request)
+        except InvalidInput:
+            code = ''
+
+        if code and verify_totp(mfa.secret, code):
             codes = generate_backup_codes()
             mfa.enabled = True
             mfa.confirmed_at = timezone.now()
@@ -138,6 +191,12 @@ def mfa_setup(request):
             mfa.save()
             _mfa_success(request)
             request.session['mfa_verified'] = True
+            _audit_mfa(
+                request,
+                'updated',
+                request.user,
+                f'{request.user.username} opted in to TOTP two-factor authentication.',
+            )
             messages.success(
                 request,
                 'Two-factor authentication is now enabled. Store the backup '
@@ -149,18 +208,11 @@ def mfa_setup(request):
         _mfa_failure(request)
         messages.error(
             request,
-            'That verification code was not valid. Check your authenticator '
-            'app and try again.',
+            'That verification code was not valid. Scan the QR code or enter the '
+            'setup key, then type the current 6-digit code.',
         )
 
-    uri = build_otpauth_uri(
-        mfa.secret, request.user.get_username(), settings.MFA_ISSUER
-    )
-    return render(request, 'core/mfa_setup.html', {
-        'mfa': mfa,
-        'otpauth_uri': uri,
-        'secret': mfa.secret,
-    })
+    return render(request, 'core/mfa_setup.html', _setup_context(request, mfa))
 
 
 @login_required
@@ -179,27 +231,29 @@ def mfa_disable(request):
         )
         return redirect('core:mfa_setup')
 
-    password = text(
-        request.POST.get('password', ''), 'password', 4096,
-        allow_blank=False,
-    )
-    if not request.user.check_password(password):
+    try:
+        password = _password_input(request)
+        code = _code(request)
+    except InvalidInput:
+        password = ''
+        code = ''
+
+    if not password or not request.user.check_password(password):
         _mfa_failure(request)
         messages.error(
             request,
-            'To disable two-factor authentication, enter your password and a '
+            'To remove two-factor authentication, enter your password and a '
             'current authenticator or backup code.',
         )
         return redirect('core:mfa_setup')
 
-    code = _code(request)
     # Only consume a single-use backup code after the password check succeeds;
     # otherwise a wrong-password request could burn a valid recovery code.
-    if not (verify_totp(mfa.secret, code) or _consume_backup_code(mfa, code)):
+    if not code or not (verify_totp(mfa.secret, code) or _consume_backup_code(mfa, code)):
         _mfa_failure(request)
         messages.error(
             request,
-            'To disable two-factor authentication, enter your password and a '
+            'To remove two-factor authentication, enter your password and a '
             'current authenticator or backup code.',
         )
         return redirect('core:mfa_setup')
@@ -209,7 +263,13 @@ def mfa_disable(request):
     request.user.revoke_sessions()
     update_session_auth_hash(request, request.user)
     request.session['mfa_verified'] = True
-    messages.success(request, 'Two-factor authentication has been disabled.')
+    _audit_mfa(
+        request,
+        'deleted',
+        request.user,
+        f'{request.user.username} removed their two-factor authentication.',
+    )
+    messages.success(request, 'Two-factor authentication has been removed from your account.')
     return redirect('core:settings')
 
 
@@ -228,15 +288,18 @@ def mfa_regenerate_backup_codes(request):
         )
         return redirect('core:mfa_setup')
 
-    password = text(
-        request.POST.get('password', ''), 'password', 4096,
-        allow_blank=False,
-    )
-    if not request.user.check_password(password):
+    try:
+        password = _password_input(request)
+        code = _code(request)
+    except InvalidInput:
+        password = ''
+        code = ''
+
+    if not password or not request.user.check_password(password):
         _mfa_failure(request)
         messages.error(request, 'Password is incorrect.')
         return redirect('core:mfa_setup')
-    if not verify_totp(mfa.secret, _code(request)):
+    if not code or not verify_totp(mfa.secret, code):
         _mfa_failure(request)
         messages.error(request, 'Enter a current authenticator code.')
         return redirect('core:mfa_setup')
@@ -245,6 +308,12 @@ def mfa_regenerate_backup_codes(request):
     mfa.backup_codes = [make_password(normalize_backup_code(c)) for c in codes]
     mfa.save(update_fields=['backup_codes'])
     _mfa_success(request)
+    _audit_mfa(
+        request,
+        'updated',
+        request.user,
+        f'{request.user.username} regenerated MFA backup codes.',
+    )
     messages.success(request, 'New backup codes generated. Store them safely.')
     return render(request, 'core/mfa_backup_codes.html', {'codes': codes})
 
@@ -275,8 +344,12 @@ def mfa_verify(request):
                 },
                 status=429,
             )
-        code = _code(request)
-        if verify_totp(mfa.secret, code) or _consume_backup_code(mfa, code):
+        try:
+            code = _code(request)
+        except InvalidInput:
+            code = ''
+
+        if code and (verify_totp(mfa.secret, code) or _consume_backup_code(mfa, code)):
             _mfa_success(request)
             request.session['mfa_verified'] = True
             request.session.cycle_key()
