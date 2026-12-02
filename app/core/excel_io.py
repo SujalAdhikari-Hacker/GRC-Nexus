@@ -361,7 +361,7 @@ ASSETS = Entity(
         Column('Last Continuity Test', 'last_continuity_test', _date),
         Column('Value', 'value', _text),
         Column('Is Active', 'is_active', _bool, 'Yes or No'),
-        Column('Description', 'description', _text),
+        Column('Description', 'description', _text, 'required on new assets (at least 20 characters)'),
     ],
     note='Linked policies and dependencies are maintained on the asset page.',
 )
@@ -627,6 +627,15 @@ def export_workbook(entity, queryset, include_rows=True, user=None):
     options_sheet.sheet_state = 'hidden'
     max_validation_row = max(row_count + 500, 1000)
 
+    id_prompt = DataValidation(
+        allow_blank=True,
+        showInputMessage=True,
+        promptTitle='ID (Blank = Add New)',
+        prompt='Keep existing ID to UPDATE a record. Leave BLANK to CREATE a new record.',
+    )
+    sheet.add_data_validation(id_prompt)
+    id_prompt.add(f'A2:A{max_validation_row}')
+
     opt_col_idx = 0
     allowed_guide_lines = []
     for data_col_idx, column in enumerate(entity.columns, start=2):
@@ -760,31 +769,63 @@ def _resolve(entity, row, id_index, user):
         )
     instance = queryset.filter(pk=pk).first()
     if instance is None:
+        entity_name = entity.label.rstrip('s').lower()
+        if entity.model.objects.filter(pk=pk).exists():
+            raise ValueError(f'{entity_name} {pk} is not yours to edit')
         raise ValueError(
-            f'{entity.label.rstrip("s").lower()} {pk} does not exist '
-            f'or is not yours to edit'
+            f'{entity_name} ID {pk} does not exist — leave the ID cell BLANK to add a new record '
+            f'(only enter an existing ID when updating)'
         )
     return instance, False
 
 
+def _parse_column_value(column, value, user=None):
+    """Parse a cell using tenant/org context when resolving ambiguous names like Department."""
+    if column.attr == 'owner_dept' and user is not None:
+        active_org = _active_org_for_user(user)
+        if active_org is not None:
+            name = str(value).strip()
+            dept = Department.objects.filter(organization=active_org, name__iexact=name).first()
+            if dept is None:
+                raise ValueError(f'unknown department "{name}" in organization "{active_org.name}"')
+            return dept
+    return column.parse(value)
+
+
 def _apply_ownership(instance, user, is_new, entity):
+    active_org = _active_org_for_user(user)
+    if is_new and active_org is not None and hasattr(instance, 'organization_id') and not instance.organization_id:
+        instance.organization = active_org
+
     if hasattr(instance, 'owner_dept_id'):
         if not instance.owner_dept_id:
             asset = getattr(instance, 'asset', None)
             if asset is not None and asset.owner_dept_id:
                 instance.owner_dept = asset.owner_dept
+            elif active_org is not None:
+                instance.owner_dept = active_org.get_default_department()
             elif user.department_id:
                 instance.owner_dept = user.department
-        if not user.is_superuser and instance.owner_dept_id != user.department_id:
-            raise ValueError('you can only import records for your own department')
+        if not user.is_superuser:
+            if active_org is not None:
+                dept_org_id = getattr(getattr(instance, 'owner_dept', None), 'organization_id', None)
+                if dept_org_id != active_org.pk:
+                    raise ValueError('you can only import records for your active organization')
+            elif instance.owner_dept_id != user.department_id:
+                raise ValueError('you can only import records for your own department')
     if not user.is_superuser:
         for attr in entity.related_scope:
             related = getattr(instance, attr, None)
-            if (related is not None
-                    and getattr(related, 'owner_dept_id', None) != user.department_id):
-                raise ValueError(
-                    f'the linked {attr.replace("_", " ")} belongs to another department'
-                )
+            if related is not None:
+                if active_org is not None:
+                    if getattr(related, 'organization_id', None) != active_org.pk:
+                        raise ValueError(
+                            f'the linked {attr.replace("_", " ")} belongs to another organization'
+                        )
+                elif getattr(related, 'owner_dept_id', None) != user.department_id:
+                    raise ValueError(
+                        f'the linked {attr.replace("_", " ")} belongs to another department'
+                    )
     if is_new and hasattr(instance, 'created_by_id'):
         instance.created_by = user
     if hasattr(instance, 'updated_by_id'):
@@ -846,7 +887,7 @@ def _import_rows(entity, rows, user):
                     value = row[index[column.header.lower()]]
                     if _blank(value):
                         continue
-                    setattr(instance, column.attr, column.parse(value))
+                    setattr(instance, column.attr, _parse_column_value(column, value, user=user))
                 _apply_ownership(instance, user, is_new, entity)
                 instance.full_clean()
                 instance.save()

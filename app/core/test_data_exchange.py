@@ -444,3 +444,41 @@ class DataExchangeTests(TestCase):
         self.assertEqual(len(result['errors']), 2)
         self.assertFalse(Risk.objects.filter(title='Out of range likelihood').exists())
         self.assertFalse(Risk.objects.filter(title='Fractional impact').exists())
+
+    def test_nonexistent_id_gives_clear_blank_id_hint_and_org_scoped_department_resolves_cleanly(self):
+        from core.models import Organization, OrganizationMember
+
+        resp_bad_id = self.post_rows([[99999, 'New Asset Attempt', 'Cyber', 'IT', 3, 3]])
+        errs = resp_bad_id.context['result']['errors']
+        self.assertEqual(len(errs), 1)
+        self.assertIn('leave the ID cell BLANK to add a new record', errs[0][1])
+
+        org_a = Organization.objects.create(name='Org Alpha')
+        org_b = Organization.objects.create(name='Org Beta')
+        dept_a = org_a.get_default_department()
+        dept_b = org_b.get_default_department()
+        self.assertEqual(dept_a.name, dept_b.name)
+
+        lead = User.objects.create_user(
+            'lead_imp', 'lead_imp@example.com', 'pw',
+            role=User.ROLE_LEAD_AUDITOR, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=lead, organization=org_b, role_in_org=User.ROLE_LEAD_AUDITOR)
+
+        self.client.force_login(lead)
+        session = self.client.session
+        session['active_organization_id'] = org_b.pk
+        session.save()
+
+        headers = ['ID', 'Name', 'Type', 'Department', 'Criticality (1-4)', 'Description']
+        resp = self.client.post(reverse('core:data_exchange'), {
+            'entity': 'assets',
+            'file': uploaded(workbook(headers, [[
+                '', 'Org Beta Server', 'hardware', dept_b.name, 3,
+                'Primary production server inside Org Beta',
+            ]])),
+        })
+        self.assertEqual(resp.context['result']['created'], 1)
+        created = Asset.objects.get(name='Org Beta Server')
+        self.assertEqual(created.organization_id, org_b.pk)
+        self.assertEqual(created.owner_dept_id, dept_b.pk)
