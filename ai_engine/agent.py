@@ -214,8 +214,8 @@ class LLMClient:
                 base = ollama_url.rstrip("/")
                 if not base.endswith("/v1"):
                     base = f"{base}/v1"
-                self._client = OpenAI(api_key="ollama", base_url=base)
-                self.model_name = self.model_name or "llama3.1"
+                self._client = OpenAI(api_key="ollama", base_url=base, timeout=110.0)
+                self.model_name = self.model_name or "qwen2.5:7b"
                 self.provider = "ollama"
             except Exception as exc:
                 print(f"[LLM] Ollama init failed: {exc}")
@@ -353,9 +353,10 @@ SYSTEM_BASE = """You are the GRC Nexus AI Co-Pilot — an expert cybersecurity g
 Your capabilities:
 - Answer compliance and policy questions accurately with citations from the loaded 9 frameworks
 - Analyze vulnerability findings, score CIA impact + likelihood, and propose structured Risk Register entries
-- Summarize live tenant GRC metrics (Assets, Findings, Risks, Controls, Assessments) when provided
+- Summarize and explain live tenant GRC metrics (Assets, Findings, Risks, Controls, Assessments, Unread Notifications) when provided
 
 Rules:
+- If the user asks about notifications, alerts, assets, risks, or current workspace status, answer directly using the LIVE GRC NEXUS TENANT SNAPSHOT before citing any frameworks.
 - Only cite policy sections present in the retrieved RAG context. Do not invent clause numbers or SLAs.
 - Use clear, concise markdown formatting.
 - Reference live GRC Nexus organization data accurately when supplied in context.
@@ -378,6 +379,18 @@ def _format_live_grc_context(grc_context: Optional[Dict[str, Any]]) -> str:
     top_risks = grc_context.get("top_risks") or []
     if top_risks:
         lines.append("- Top Risks: " + "; ".join(top_risks[:3]))
+    recent_assets = grc_context.get("recent_assets") or []
+    if recent_assets:
+        lines.append("- Recent Assets: " + "; ".join(recent_assets[:5]))
+    recent_tickets = grc_context.get("recent_tickets") or []
+    if recent_tickets:
+        lines.append("- Recent Open Tickets: " + "; ".join(recent_tickets[:5]))
+    unread_notifs = grc_context.get("unread_notifications") or []
+    if unread_notifs:
+        lines.append(
+            f"- Unread Notifications ({grc_context.get('unread_notifications_count', len(unread_notifs))}): "
+            + "; ".join(unread_notifs[:8])
+        )
     lines.append("--- END LIVE SNAPSHOT ---")
     return "\n".join(lines)
 

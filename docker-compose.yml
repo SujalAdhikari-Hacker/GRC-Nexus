@@ -23,6 +23,8 @@ services:
     build: ./ai_engine
     env_file:
       - .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - AI_DATA_DIR=/app/data
       - AI_POLICIES_DIR=/app/policies

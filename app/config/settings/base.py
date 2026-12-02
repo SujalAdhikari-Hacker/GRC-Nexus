@@ -533,4 +533,4 @@ LOGGING = {
 
 # GRC Nexus Hybrid-RAG AI Engine microservice
 AI_SERVICE_URL = config('AI_SERVICE_URL', default='http://ai:8001')
-AI_SERVICE_TIMEOUT = config('AI_SERVICE_TIMEOUT', default=60, cast=int)
+AI_SERVICE_TIMEOUT = config('AI_SERVICE_TIMEOUT', default=120, cast=int)

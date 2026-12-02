@@ -4,6 +4,7 @@ from __future__ import annotations
 from assets.models import Asset
 from controls.models import Control
 from core.mixins import scope_queryset
+from core.notifications import Notification
 from frameworks.models import ComplianceAssessment
 from incidents.models import Incident
 from risks.models import Risk
@@ -54,6 +55,15 @@ def build_tenant_grc_context(user, organization=None) -> dict:
         f"{v.vendor_id or f'VEN-{v.pk}'}: {v.name[:50]}"
         for v in vendors.order_by('-id')[:5]
     ]
+    notifs = scope_queryset(
+        Notification.objects.filter(is_cleared=False, is_read=False),
+        user,
+        organization=organization,
+    ).order_by('-created_at')
+    unread_notifications = [
+        f"[{n.kind}] {n.title[:80]}"
+        for n in notifs[:8]
+    ]
 
     return {
         'organization_name': org_name,
@@ -73,4 +83,6 @@ def build_tenant_grc_context(user, organization=None) -> dict:
         'recent_assets': recent_assets,
         'recent_tickets': recent_tickets,
         'recent_vendors': recent_vendors,
+        'unread_notifications': unread_notifications,
+        'unread_notifications_count': notifs.count(),
     }

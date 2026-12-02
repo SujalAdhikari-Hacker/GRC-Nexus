@@ -8,6 +8,7 @@ from assets.models import Asset
 from controls.models import Control
 from core.audit_log import AuditLog
 from core.models import Department, Organization, OrganizationMember, User
+from core.notifications import Notification
 from incidents.models import Incident
 from policies.models import Policy
 from risks.models import Risk
@@ -50,6 +51,18 @@ class AIAssistantTests(TestCase):
             organization=cls.org_b,
             criticality=4,
         )
+        Notification.objects.create(
+            owner_dept=cls.dept_a,
+            organization=cls.org_a,
+            kind='asset_needs_vendor',
+            title='Alpha Payment API has no vendor assigned',
+        )
+        Notification.objects.create(
+            owner_dept=cls.dept_b,
+            organization=cls.org_b,
+            kind='asset_needs_vendor',
+            title='Beta Patient DB secret alert',
+        )
 
     def test_anonymous_redirected_and_authenticated_users_can_open_ai_copilot(self):
         url = reverse('ai_assistant:index')
@@ -91,6 +104,9 @@ class AIAssistantTests(TestCase):
             passed_ctx = mocked_chat.call_args.kwargs['grc_context']
             self.assertEqual(passed_ctx['organization_name'], 'AI Org Alpha')
             self.assertEqual(passed_ctx['assets_count'], 1)  # Beta's asset never leaks into Alpha
+            self.assertGreaterEqual(passed_ctx['unread_notifications_count'], 1)
+            self.assertTrue(any('Alpha Payment API' in n for n in passed_ctx['unread_notifications']))
+            self.assertFalse(any('Beta' in n for n in passed_ctx['unread_notifications']))
 
         with patch('ai_assistant.views.ai_chat', return_value={'ok': False, 'error': 'Offline'}):
             resp_off = self.client.post(reverse('ai_assistant:chat'), {'message': 'Hello'})
