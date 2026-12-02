@@ -109,7 +109,7 @@ def _active_org_for_user(user, organization=None):
     org = get_current_organization()
     if org is not None:
         return org
-    if getattr(user, 'is_compliance_officer', False):
+    if getattr(user, 'is_compliance_officer', False) or getattr(user, 'is_org_admin', False):
         return get_default_organization_for_user(user)
     return None
 
@@ -401,6 +401,13 @@ def exclude_anonymous_user_from_form(form, user=None, organization=None):
                     elif getattr(user, 'department_id', None):
                         field.initial = user.department_id
                         field.disabled = True
+        elif model.__name__ in ('AssetCategory', 'RiskCategory', 'PolicyCategory') and is_auth:
+            from .tenancy import org_scoped_category_queryset
+
+            cat_qs = org_scoped_category_queryset(model, active_org)
+            if current_pks:
+                cat_qs = (cat_qs | field.queryset.filter(pk__in=current_pks)).distinct()
+            field.queryset = cat_qs
         elif (
             (hasattr(model, 'owner_dept') or hasattr(model, 'organization'))
             and is_auth
@@ -470,15 +477,34 @@ class ChangeScopedMixin(DepartmentScopedMixin):
 
 
 class HODOrSuperuserMixin(LoginRequiredMixin, UserPassesTestMixin):
-    """Department heads, Lead Auditors, and Superadmins."""
+    """Department heads, Organization Admins, Lead Auditors, and Superadmins."""
 
     def test_func(self):
         user = self.request.user
         return user.is_authenticated and (
             getattr(user, 'is_superadmin', False)
             or getattr(user, 'is_lead_auditor', False)
+            or getattr(user, 'is_org_admin', False)
             or user.is_hod
         )
+
+
+class OrgAdminOrSuperuserMixin(LoginRequiredMixin, UserPassesTestMixin):
+    """Platform Superadmins or an Organization Admin locked to one organization."""
+
+    def test_func(self):
+        user = self.request.user
+        if not user.is_authenticated:
+            return False
+        if getattr(user, 'is_superadmin', False):
+            return True
+        if getattr(user, 'is_org_admin', False):
+            from .tenancy import resolve_user_active_organization
+
+            return resolve_user_active_organization(
+                user, organization=getattr(self.request, 'organization', None)
+            ) is not None
+        return False
 
 
 class LeadAuditorOrSuperadminMixin(LoginRequiredMixin, UserPassesTestMixin):

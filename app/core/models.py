@@ -111,12 +111,14 @@ class User(AbstractUser):
     ROLE_SUPERADMIN = 'SUPERADMIN'
     ROLE_LEAD_AUDITOR = 'LEAD_AUDITOR'
     ROLE_AUDIT_ASSISTANT = 'AUDIT_ASSISTANT'
+    ROLE_ORG_ADMIN = 'ORG_ADMIN'
     ROLE_COMPLIANCE_OFFICER = 'COMPLIANCE_OFFICER'
 
     ROLE_CHOICES = [
         (ROLE_SUPERADMIN,         'Superadmin'),
         (ROLE_LEAD_AUDITOR,       'Lead Auditor'),
         (ROLE_AUDIT_ASSISTANT,    'Audit Assistant'),
+        (ROLE_ORG_ADMIN,          'Organization Admin'),
         (ROLE_COMPLIANCE_OFFICER, 'Compliance Officer'),
     ]
 
@@ -162,6 +164,10 @@ class User(AbstractUser):
         elif self.role == self.ROLE_SUPERADMIN:
             self.is_superuser = True
             self.is_staff = True
+        elif self.role == self.ROLE_ORG_ADMIN:
+            self.is_hod = True
+            self.is_superuser = False
+            self.is_staff = False
         if self.account_status in ('pending', 'suspended'):
             self.is_active = False
         super().save(*args, **kwargs)
@@ -179,8 +185,16 @@ class User(AbstractUser):
         return bool(not self.is_superadmin and self.role == self.ROLE_AUDIT_ASSISTANT)
 
     @property
+    def is_org_admin(self) -> bool:
+        return bool(not self.is_superadmin and self.role == self.ROLE_ORG_ADMIN)
+
+    @property
     def is_compliance_officer(self) -> bool:
         return bool(not self.is_superadmin and self.role == self.ROLE_COMPLIANCE_OFFICER)
+
+    @property
+    def can_admin_organization(self) -> bool:
+        return bool(self.is_superadmin or self.is_org_admin)
 
     @property
     def is_auditor(self) -> bool:
@@ -255,6 +269,7 @@ class OrganizationMember(models.Model):
     ROLE_IN_ORG_CHOICES = [
         (User.ROLE_LEAD_AUDITOR,       'Lead Auditor'),
         (User.ROLE_AUDIT_ASSISTANT,    'Audit Assistant'),
+        (User.ROLE_ORG_ADMIN,          'Organization Admin'),
         (User.ROLE_COMPLIANCE_OFFICER, 'Compliance Officer'),
     ]
 
@@ -297,11 +312,9 @@ class OrganizationMember(models.Model):
         if not self.user_id:
             return
         user_role = getattr(self.user, 'role', '')
-        is_officer = (
-            user_role == User.ROLE_COMPLIANCE_OFFICER
-            or self.role_in_org == User.ROLE_COMPLIANCE_OFFICER
-        )
-        if is_officer and not getattr(self.user, 'is_superadmin', False):
+        locked_roles = (User.ROLE_COMPLIANCE_OFFICER, User.ROLE_ORG_ADMIN)
+        is_locked = user_role in locked_roles or self.role_in_org in locked_roles
+        if is_locked and not getattr(self.user, 'is_superadmin', False):
             qs = OrganizationMember.objects.filter(user_id=self.user_id).exclude(
                 organization_id=self.organization_id
             )
@@ -309,7 +322,8 @@ class OrganizationMember(models.Model):
                 qs = qs.exclude(pk=self.pk)
             if qs.exists():
                 raise ValidationError(
-                    'A Compliance Officer can only belong to a single organization.'
+                    'A single-organization member (Organization Admin or Compliance Officer) '
+                    'can only belong to one organization.'
                 )
 
     def save(self, *args, **kwargs):

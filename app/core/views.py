@@ -17,6 +17,7 @@ from core.correlation import get_framework_coverage
 from core.dashboard_data import compute_trends
 from core.mixins import (
     HODOrSuperuserMixin,
+    OrgAdminOrSuperuserMixin,
     SuperuserOnlyMixin,
     scope_queryset,
     user_has_org_read,
@@ -481,7 +482,10 @@ class UserListView(HODOrSuperuserMixin, ListView):
             user, organization=getattr(self.request, 'organization', None)
         )
         if active_org is not None:
-            return real_users().filter(pk__in=organization_user_ids(active_org))
+            qs = real_users().filter(pk__in=organization_user_ids(active_org))
+            if not getattr(user, 'is_superadmin', False):
+                qs = qs.filter(is_superuser=False).exclude(role=User.ROLE_SUPERADMIN)
+            return qs
         if getattr(user, 'is_auditor', False):
             acc_orgs = list(get_accessible_organizations(user))
             ids = set()
@@ -508,6 +512,7 @@ class UserListView(HODOrSuperuserMixin, ListView):
                 User.ROLE_SUPERADMIN,
                 User.ROLE_LEAD_AUDITOR,
                 User.ROLE_AUDIT_ASSISTANT,
+                User.ROLE_ORG_ADMIN,
                 User.ROLE_COMPLIANCE_OFFICER,
                 'hod', 'super', 'user',
             },
@@ -519,7 +524,12 @@ class UserListView(HODOrSuperuserMixin, ListView):
             qs = qs.filter(Q(is_superuser=True) | Q(role=User.ROLE_SUPERADMIN))
         elif role == 'user':
             qs = qs.filter(is_hod=False, is_superuser=False)
-        elif role in (User.ROLE_LEAD_AUDITOR, User.ROLE_AUDIT_ASSISTANT, User.ROLE_COMPLIANCE_OFFICER):
+        elif role in (
+            User.ROLE_LEAD_AUDITOR,
+            User.ROLE_AUDIT_ASSISTANT,
+            User.ROLE_ORG_ADMIN,
+            User.ROLE_COMPLIANCE_OFFICER,
+        ):
             qs = qs.filter(role=role, is_superuser=False)
         return qs.order_by('username')
 
@@ -552,11 +562,12 @@ class UserListView(HODOrSuperuserMixin, ListView):
         ctx['super_count'] = base.filter(is_superuser=True).count()
         ctx['lead_auditor_count'] = base.filter(role=User.ROLE_LEAD_AUDITOR, is_superuser=False).count()
         ctx['assistant_count'] = base.filter(role=User.ROLE_AUDIT_ASSISTANT, is_superuser=False).count()
+        ctx['org_admin_count'] = base.filter(role=User.ROLE_ORG_ADMIN, is_superuser=False).count()
         ctx['officer_count'] = base.filter(role=User.ROLE_COMPLIANCE_OFFICER, is_superuser=False).count()
         return ctx
 
 
-class UserCreateView(SuperuserOnlyMixin, CreateView):
+class UserCreateView(OrgAdminOrSuperuserMixin, CreateView):
     model = User
     form_class = CustomUserCreationForm
     template_name = 'core/user_form.html'
@@ -569,7 +580,7 @@ class UserCreateView(SuperuserOnlyMixin, CreateView):
         return kwargs
 
 
-class UserUpdateView(SuperuserOnlyMixin, UpdateView):
+class UserUpdateView(OrgAdminOrSuperuserMixin, UpdateView):
     model = User
     form_class = CustomUserChangeForm
     template_name = 'core/user_form.html'
@@ -577,12 +588,18 @@ class UserUpdateView(SuperuserOnlyMixin, UpdateView):
     success_url = reverse_lazy('core:users_list')
 
     def get_queryset(self):
-        from .tenancy import organization_users_queryset
+        from .tenancy import organization_users_queryset, resolve_user_active_organization
 
         qs = real_users()
-        active_org = getattr(self.request, 'organization', None)
+        active_org = resolve_user_active_organization(
+            self.request.user, organization=getattr(self.request, 'organization', None)
+        )
         if active_org is not None:
-            return organization_users_queryset(active_org, qs)
+            qs = organization_users_queryset(active_org, qs)
+        if not getattr(self.request.user, 'is_superadmin', False):
+            qs = qs.filter(is_superuser=False).exclude(
+                role__in=(User.ROLE_SUPERADMIN, User.ROLE_LEAD_AUDITOR, User.ROLE_AUDIT_ASSISTANT)
+            )
         return qs
 
     def get_form_kwargs(self):
@@ -646,7 +663,7 @@ class DepartmentListView(HODOrSuperuserMixin, ListView):
         return ctx
 
 
-class DepartmentCreateView(SuperuserOnlyMixin, CreateView):
+class DepartmentCreateView(OrgAdminOrSuperuserMixin, CreateView):
     model = Department
     form_class = DepartmentForm
     template_name = 'core/department_form.html'
@@ -659,23 +676,33 @@ class DepartmentCreateView(SuperuserOnlyMixin, CreateView):
         return kwargs
 
     def form_valid(self, form):
-        active_org = getattr(self.request, 'organization', None)
-        if active_org is not None and not form.instance.organization_id:
+        from .tenancy import resolve_user_active_organization
+
+        active_org = resolve_user_active_organization(
+            self.request.user, organization=getattr(self.request, 'organization', None)
+        )
+        if active_org is not None and (not getattr(self.request.user, 'is_superadmin', False) or not form.instance.organization_id):
             form.instance.organization = active_org
         return super().form_valid(form)
 
 
-class DepartmentUpdateView(SuperuserOnlyMixin, UpdateView):
+class DepartmentUpdateView(OrgAdminOrSuperuserMixin, UpdateView):
     model = Department
     form_class = DepartmentForm
     template_name = 'core/department_form.html'
     success_url = reverse_lazy('core:departments_list')
 
     def get_queryset(self):
+        from .tenancy import resolve_user_active_organization
+
         qs = super().get_queryset()
-        active_org = getattr(self.request, 'organization', None)
+        active_org = resolve_user_active_organization(
+            self.request.user, organization=getattr(self.request, 'organization', None)
+        )
         if active_org is not None:
             return qs.filter(organization=active_org)
+        if not getattr(self.request.user, 'is_superadmin', False):
+            return qs.none()
         return qs
 
     def get_form_kwargs(self):
@@ -754,6 +781,19 @@ class RolesPermissionsView(HODOrSuperuserMixin, TemplateView):
                     'Submit audits and findings for Lead Auditor final review',
                 ],
                 'restrictions': 'Cannot create/delete orgs, invite users, delete frameworks/findings, or give final sign-off',
+            },
+            {
+                'code': User.ROLE_ORG_ADMIN,
+                'label': 'Organization Admin',
+                'badge_class': 'bg-dark',
+                'user_count': all_users.filter(role=User.ROLE_ORG_ADMIN, is_superuser=False).count(),
+                'scope': 'Strictly Single-Organization (locked admin for 1 client company)',
+                'permissions': [
+                    'Create & manage users, departments, roles, and password/2FA resets for their organization',
+                    'Manage company-specific Django Base & catalogs (Vendors, Asset/Risk/Policy Categories, Risk Appetite)',
+                    'Full GRC operations inside their own organization (Assets, Vendors, Risks, Controls, Incidents, Audits)',
+                ],
+                'restrictions': 'Zero cross-org visibility; cannot switch orgs, view Global Logs/Platform Admin, or manage Auditors/Superadmins',
             },
             {
                 'code': User.ROLE_COMPLIANCE_OFFICER,

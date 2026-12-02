@@ -74,10 +74,10 @@ def get_accessible_organizations(user):
 
 
 def get_default_organization_for_user(user):
-    """Return the single locked organization for a Compliance Officer, or None."""
+    """Return the single locked organization for a single-org user (Org Admin or Compliance Officer)."""
     if user is None or not getattr(user, 'is_authenticated', False):
         return None
-    if getattr(user, 'is_compliance_officer', False):
+    if getattr(user, 'is_compliance_officer', False) or getattr(user, 'is_org_admin', False):
         return get_accessible_organizations(user).first()
     return None
 
@@ -197,6 +197,48 @@ def organization_departments_queryset(org):
     return Department.objects.filter(organization=org).order_by('name')
 
 
+def org_scoped_category_queryset(model_cls, org=None, *, include_shared_defaults=True):
+    """Return Categories scoped strictly to ``org`` (never another tenant's)."""
+    qs = model_cls.objects.all()
+    if org is not None:
+        if include_shared_defaults:
+            return qs.filter(Q(organization=org) | Q(organization__isnull=True)).order_by('name')
+        return qs.filter(organization=org).order_by('name')
+    if include_shared_defaults:
+        return qs.order_by('name')
+    return qs.none()
+
+
+def get_or_create_org_category(model_cls, name: str, *, organization=None, description: str = ''):
+    """Safely look up or create a category inside ``organization`` without cross-org collisions."""
+    clean = (name or '').strip()
+    if organization is not None:
+        existing = (
+            model_cls.objects.filter(
+                Q(organization=organization) | Q(organization__isnull=True),
+                name__iexact=clean,
+            )
+            .order_by('-organization_id')
+            .first()
+        )
+        if existing is not None:
+            return existing, False
+        return model_cls.objects.create(
+            organization=organization,
+            name=clean,
+            description=description,
+        ), True
+
+    existing = model_cls.objects.filter(organization__isnull=True, name__iexact=clean).first()
+    if existing is not None:
+        return existing, False
+    return model_cls.objects.create(
+        organization=None,
+        name=clean,
+        description=description,
+    ), True
+
+
 def sync_user_organization_membership(user, *, org=None, invited_by=None) -> None:
     """Keep ``OrganizationMember`` aligned with ``user.department`` / active org."""
     from core.models import OrganizationMember, User
@@ -213,11 +255,12 @@ def sync_user_organization_membership(user, *, org=None, invited_by=None) -> Non
         if getattr(user, 'role', '') in (
             User.ROLE_LEAD_AUDITOR,
             User.ROLE_AUDIT_ASSISTANT,
+            User.ROLE_ORG_ADMIN,
             User.ROLE_COMPLIANCE_OFFICER,
         )
         else User.ROLE_COMPLIANCE_OFFICER
     )
-    if user.is_compliance_officer:
+    if getattr(user, 'is_compliance_officer', False) or getattr(user, 'is_org_admin', False):
         OrganizationMember.objects.filter(user=user).exclude(organization=target_org).delete()
 
     member, created = OrganizationMember.objects.get_or_create(

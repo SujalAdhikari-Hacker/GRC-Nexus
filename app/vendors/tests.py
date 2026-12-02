@@ -1,9 +1,10 @@
 """Tests for vendor list filtering (regression: tier is an integer column)."""
-from datetime import date, timedelta
+from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from core.models import Department, User
 
@@ -67,7 +68,7 @@ class VendorAssessmentScaleAndOverdueTests(TestCase):
         cls.vendor = Vendor.objects.create(
             name='Expired Co', service='cloud', tier=1, status='active',
             owner_dept=cls.dept, contact_name='Contact',
-            contract_renewal_date=date.today() - timedelta(days=10),
+            contract_renewal_date=timezone.localdate() - timedelta(days=10),
         )
 
     def setUp(self):
@@ -81,7 +82,7 @@ class VendorAssessmentScaleAndOverdueTests(TestCase):
             financial_score=20,
             reputation_score=20,
             operational_score=20,
-            assessment_date=date.today(),
+            assessment_date=timezone.localdate(),
             key_findings='Detailed assessment findings for the test vendor.',
             recommended_mitigation='Detailed mitigation plan for the test vendor.',
         )
@@ -96,7 +97,7 @@ class VendorAssessmentScaleAndOverdueTests(TestCase):
             financial_score=10,
             reputation_score=10,
             operational_score=10,
-            assessment_date=date.today(),
+            assessment_date=timezone.localdate(),
             key_findings='Detailed assessment findings for the test vendor.',
             recommended_mitigation='Detailed mitigation plan for the test vendor.',
         )
@@ -111,7 +112,7 @@ class VendorAssessmentScaleAndOverdueTests(TestCase):
             'financial_score': 10,
             'reputation_score': 10,
             'operational_score': 10,
-            'assessment_date': date.today().isoformat(),
+            'assessment_date': timezone.localdate().isoformat(),
             'status': 'completed',
             'key_findings': 'Detailed assessment findings for the test vendor.',
             'recommended_mitigation': 'Detailed mitigation plan for the test vendor.',

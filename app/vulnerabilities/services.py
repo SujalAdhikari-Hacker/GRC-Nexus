@@ -241,9 +241,14 @@ def cascade_finding_to_risk(finding):
 
     created = False
     if risk is None:
-        category, _ = RiskCategory.objects.get_or_create(
-            name='Information Security',
-            defaults={'description': 'Auto-created from vulnerability findings'},
+        from core.tenancy import get_or_create_org_category
+
+        target_org = getattr(finding, 'organization', None) or getattr(finding.owner_dept, 'organization', None)
+        category, _ = get_or_create_org_category(
+            RiskCategory,
+            'Information Security',
+            organization=target_org,
+            description='Auto-created from vulnerability findings',
         )
         risk = Risk(
             title=f"[{vuln.cve_id or 'VULN'}] {vuln.title[:150]}",

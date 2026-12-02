@@ -73,25 +73,42 @@ def sign_out_all_devices(request):
     return redirect(f"{reverse(settings.LOGIN_URL)}?signed_out_all=1")
 
 
-def _scoped_target_users(request):
+def _require_org_or_superadmin(request):
+    from .tenancy import resolve_user_active_organization
+
+    user = request.user
+    if getattr(user, 'is_superadmin', False):
+        return getattr(request, 'organization', None)
+    if getattr(user, 'is_org_admin', False):
+        org = resolve_user_active_organization(user, organization=getattr(request, 'organization', None))
+        if org is not None:
+            return org
+    raise PermissionDenied('Only Superadmins or Organization Admins can perform this action.')
+
+
+def _scoped_target_users(request, active_org=None):
+    from .models import User
     from .tenancy import organization_users_queryset
 
-    active_org = getattr(request, 'organization', None)
+    org = active_org if active_org is not None else getattr(request, 'organization', None)
     qs = real_users()
-    if active_org is not None:
-        return organization_users_queryset(active_org, qs)
+    if org is not None:
+        qs = organization_users_queryset(org, qs)
+    if not getattr(request.user, 'is_superadmin', False):
+        qs = qs.filter(is_superuser=False).exclude(
+            role__in=(User.ROLE_SUPERADMIN, User.ROLE_LEAD_AUDITOR, User.ROLE_AUDIT_ASSISTANT)
+        )
     return qs
 
 
 @login_required
 @require_POST
 def revoke_user_sessions(request, pk):
-    """Superuser-only: immediately revoke all active sessions for a user."""
-    if not request.user.is_superuser:
-        raise PermissionDenied('Only superadmins can revoke another user\'s sessions.')
+    """Superadmin or Organization Admin: revoke all active sessions for a managed user."""
+    active_org = _require_org_or_superadmin(request)
     from .audit_log import record_audit_event
 
-    target = get_object_or_404(_scoped_target_users(request), pk=pk)
+    target = get_object_or_404(_scoped_target_users(request, active_org), pk=pk)
     target.revoke_sessions()
     record_audit_event(
         action='sessions_revoked',
@@ -118,12 +135,11 @@ def revoke_user_sessions(request, pk):
 @login_required
 @require_POST
 def user_reset_password(request, pk):
-    """Superuser-only: set a new password for an existing user in-app."""
-    if not request.user.is_superuser:
-        raise PermissionDenied('Only superadmins can reset another user\'s password.')
+    """Superadmin or Organization Admin: set a new password for a managed user."""
+    active_org = _require_org_or_superadmin(request)
     from .audit_log import record_audit_event
 
-    target = get_object_or_404(_scoped_target_users(request), pk=pk)
+    target = get_object_or_404(_scoped_target_users(request, active_org), pk=pk)
     pw_form = SetPasswordForm(target, request.POST)
     if pw_form.is_valid():
         pw_form.save()
@@ -169,14 +185,13 @@ def user_reset_password(request, pk):
 @login_required
 @require_POST
 def user_remove_mfa(request, pk):
-    """Superuser-only: remove two-factor authentication for a user account."""
-    if not request.user.is_superuser:
-        raise PermissionDenied('Only superadmins can remove another user\'s two-factor authentication.')
+    """Superadmin or Organization Admin: remove 2FA for a managed user."""
+    active_org = _require_org_or_superadmin(request)
     from django.utils.http import url_has_allowed_host_and_scheme
     from .audit_log import record_audit_event
     from .models import UserMFA
 
-    target = get_object_or_404(_scoped_target_users(request), pk=pk)
+    target = get_object_or_404(_scoped_target_users(request, active_org), pk=pk)
     deleted_count, _ = UserMFA.objects.filter(user=target).delete()
     if deleted_count:
         if target.pk == request.user.pk:

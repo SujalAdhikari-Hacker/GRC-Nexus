@@ -179,6 +179,16 @@ def _dept_expression(table, columns, bypass, dept, user):
     return None
 
 
+_SHARED_DEFAULT_CATEGORY_TABLES = {
+    'assets_assetcategory',
+    'assets_historicalassetcategory',
+    'risks_riskcategory',
+    'risks_historicalriskcategory',
+    'policies_policycategory',
+    'policies_historicalpolicycategory',
+}
+
+
 def _expression(table, columns):
     bypass = "current_setting('app.bypass_rls', true) = 'on'"
     dept = "nullif(current_setting('app.department_id', true), '')::bigint"
@@ -189,6 +199,9 @@ def _expression(table, columns):
     # per-user data and must never be visible to another account in SQL.
     if table in ('core_usermfa', 'ai_assistant_aichatmessage') and 'user_id' in columns:
         return f'{bypass} OR user_id = {user}'
+
+    if table in _SHARED_DEFAULT_CATEGORY_TABLES and 'organization_id' in columns:
+        return f'{bypass} OR organization_id IS NULL OR grc_can_access_org(organization_id)'
 
     if 'organization_id' in columns:
         tenant_guard = f"grc_can_access_org(organization_id)"

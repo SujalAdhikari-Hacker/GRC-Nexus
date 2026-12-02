@@ -218,7 +218,7 @@
             {% endif %}
 
             {# ==================== ADMINISTRATION ==================== #}
-            {% if is_superadmin or is_lead_auditor or user.is_hod and not is_compliance_officer %}
+            {% if is_superadmin or is_lead_auditor or is_org_admin or user.is_hod and not is_compliance_officer %}
             <div class="sidebar-section-head">Administration</div>
             {% if active_organization and is_lead_auditor or active_organization and is_superadmin %}
             <a href="{% url 'core:org_members' active_organization.pk %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'org_members' %}active{% endif %}">
@@ -227,9 +227,15 @@
             <a href="{% url 'core:org_frameworks' active_organization.pk %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'org_frameworks' %}active{% endif %}">
                 <i class="bi bi-sliders"></i><span>Org Frameworks</span>
             </a>
-            {% else %}
+            {% endif %}
+            {% if not is_lead_auditor or not active_organization %}
             <a href="{% url 'core:users_list' %}" class="sidebar-link d-flex {% if ns == 'core' and urlname == 'users_list' or ns == 'core' and urlname == 'user_create' or ns == 'core' and urlname == 'user_update' or ns == 'core' and 'department' in urlname or ns == 'core' and urlname == 'roles_permissions' or ns == 'core' and urlname == 'service_runs' %}active{% endif %}">
                 <i class="bi bi-people"></i><span>Team &amp; Access</span>
+            </a>
+            {% endif %}
+            {% if active_organization and can_admin_organization %}
+            <a href="/org-admin/db/" class="sidebar-link d-flex {% if '/org-admin/db/' in request.path %}active{% endif %}">
+                <i class="bi bi-database-gear"></i><span>Org Django Base</span>
             </a>
             {% endif %}
             {% endif %}

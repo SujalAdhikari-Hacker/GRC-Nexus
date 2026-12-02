@@ -12,7 +12,11 @@ CONTINUITY_CRITICALITY_MIN = 3
 
 
 class AssetCategory(models.Model):
-    name = models.CharField(max_length=100, unique=True)
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='asset_categories', db_index=True,
+    )
+    name = models.CharField(max_length=100)
     description = models.TextField(blank=True)
 
     history = HistoricalRecords()
@@ -20,6 +24,12 @@ class AssetCategory(models.Model):
     class Meta:
         verbose_name_plural = 'Asset categories'
         ordering = ['name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'name'],
+                name='unique_asset_cat_per_org',
+            ),
+        ]
 
     def __str__(self):
         return self.name

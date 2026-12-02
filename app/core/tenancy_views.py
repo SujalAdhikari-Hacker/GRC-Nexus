@@ -63,6 +63,7 @@ class OrganizationForm(forms.ModelForm):
 class InviteNewOrgUserForm(forms.Form):
     ROLE_CHOICES = [
         (User.ROLE_COMPLIANCE_OFFICER, 'Compliance Officer (Locked to this company)'),
+        (User.ROLE_ORG_ADMIN,          'Organization Admin (Company GRC & DB admin)'),
         (User.ROLE_AUDIT_ASSISTANT,    'Audit Assistant (Can be assigned multiple companies)'),
     ]
 
@@ -88,7 +89,61 @@ class InviteNewOrgUserForm(forms.Form):
         return pw
 
 
+class PlatformOrgAdminForm(forms.Form):
+    organization = forms.ModelChoiceField(
+        queryset=Organization.objects.all().order_by('name'),
+        widget=forms.Select(attrs={'class': 'form-select form-select-sm'}),
+        empty_label='Select client organization...',
+    )
+    username = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
+    email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={'class': 'form-control form-control-sm'}))
+    first_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
+    last_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
+    password = forms.CharField(
+        widget=forms.PasswordInput(attrs={'class': 'form-control form-control-sm', 'autocomplete': 'new-password'}),
+        help_text='Minimum 12 characters.',
+    )
+
+    def clean_username(self):
+        uname = (self.cleaned_data.get('username') or '').strip()
+        if User.objects.filter(username__iexact=uname).exists():
+            raise forms.ValidationError('A user with this username already exists.')
+        return uname
+
+    def clean_password(self):
+        pw = self.cleaned_data.get('password') or ''
+        validate_password(pw)
+        return pw
+
+
 class PlatformLeadAuditorForm(forms.Form):
+    username = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
+    email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={'class': 'form-control form-control-sm'}))
+    first_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
+    last_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
+    password = forms.CharField(
+        widget=forms.PasswordInput(attrs={'class': 'form-control form-control-sm', 'autocomplete': 'new-password'}),
+        help_text='Minimum 12 characters.',
+    )
+
+    def clean_username(self):
+        uname = (self.cleaned_data.get('username') or '').strip()
+        if User.objects.filter(username__iexact=uname).exists():
+            raise forms.ValidationError('A user with this username already exists.')
+        return uname
+
+    def clean_password(self):
+        pw = self.cleaned_data.get('password') or ''
+        validate_password(pw)
+        return pw
+
+
+class PlatformOrgAdminForm(forms.Form):
+    organization = forms.ModelChoiceField(
+        queryset=Organization.objects.all().order_by('name'),
+        widget=forms.Select(attrs={'class': 'form-select form-select-sm'}),
+        empty_label='Select client organization...',
+    )
     username = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
     email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={'class': 'form-control form-control-sm'}))
     first_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
@@ -514,6 +569,13 @@ class PlatformAdminDashboardView(SuperadminOnlyMixin, TemplateView):
             .prefetch_related('organization_memberships', 'created_organizations')
             .order_by('username')
         )
+        org_admins = list(
+            real_users()
+            .filter(role=User.ROLE_ORG_ADMIN)
+            .select_related('department__organization')
+            .prefetch_related('organization_memberships__organization')
+            .order_by('username')
+        )
         assistants = real_users().filter(role=User.ROLE_AUDIT_ASSISTANT).count()
         officers = real_users().filter(role=User.ROLE_COMPLIANCE_OFFICER).count()
 
@@ -521,10 +583,13 @@ class PlatformAdminDashboardView(SuperadminOnlyMixin, TemplateView):
         ctx.update({
             'all_orgs': all_orgs,
             'lead_auditors': lead_auditors,
+            'org_admins': org_admins,
             'auditor_form': kwargs.get('auditor_form') or PlatformLeadAuditorForm(),
+            'org_admin_form': kwargs.get('org_admin_form') or PlatformOrgAdminForm(),
             'total_orgs': len(all_orgs),
             'active_orgs': sum(1 for o in all_orgs if o.status == 'active'),
             'lead_auditor_count': len(lead_auditors),
+            'org_admin_count': len(org_admins),
             'pending_auditors_count': sum(1 for u in lead_auditors if u.account_status == 'pending'),
             'assistant_count': assistants,
             'officer_count': officers,
@@ -571,6 +636,55 @@ def platform_create_lead_auditor(request):
         request=request,
     )
     messages.success(request, f'Lead Auditor "{auditor.username}" created.')
+    return redirect('core:platform_dashboard')
+
+
+@login_required
+@require_POST
+def platform_create_org_admin(request):
+    """Create an Organization Admin locked to one specific client organization."""
+    if not getattr(request.user, 'is_superadmin', False):
+        raise PermissionDenied
+    form = PlatformOrgAdminForm(request.POST)
+    if not form.is_valid():
+        view = PlatformAdminDashboardView()
+        view.request = request
+        return view.render_to_response(view.get_context_data(org_admin_form=form))
+
+    cd = form.cleaned_data
+    org = cd['organization']
+    default_dept = org.get_default_department()
+    org_admin = User.objects.create_user(
+        username=cd['username'],
+        email=cd.get('email', ''),
+        password=cd['password'],
+        first_name=cd.get('first_name', ''),
+        last_name=cd.get('last_name', ''),
+        role=User.ROLE_ORG_ADMIN,
+        account_status='active',
+        department=default_dept,
+        is_hod=True,
+        must_change_password=True,
+    )
+    OrganizationMember.objects.create(
+        user=org_admin,
+        organization=org,
+        role_in_org=User.ROLE_ORG_ADMIN,
+        invited_by=request.user,
+    )
+    record_audit_event(
+        action='created',
+        actor=request.user,
+        app_label='core',
+        model_name='user',
+        model_label='Organization Admin',
+        object_id=str(org_admin.pk),
+        object_repr=f'{org_admin.username} @ {org.name}',
+        organization=org,
+        summary=f'Superadmin created Organization Admin {org_admin.username} for {org.name}.',
+        request=request,
+    )
+    messages.success(request, f'Organization Admin "{org_admin.username}" created for {org.name}.')
     return redirect('core:platform_dashboard')
 
 

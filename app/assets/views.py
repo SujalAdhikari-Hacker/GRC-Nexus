@@ -233,8 +233,13 @@ class AssetListView(BulkActionsMixin, SavedViewsMixin, ReportMixin, DepartmentSc
         }
 
     def get_context_data(self, **kwargs):
+        from core.tenancy import org_scoped_category_queryset, resolve_user_active_organization
+
         ctx = super().get_context_data(**kwargs)
-        ctx['categories'] = AssetCategory.objects.all()
+        active_org = resolve_user_active_organization(
+            self.request.user, organization=getattr(self.request, 'organization', None)
+        )
+        ctx['categories'] = org_scoped_category_queryset(AssetCategory, active_org)
         ctx['search_query'] = self.request.GET.get('q', '')
         ctx['selected_type'] = self.request.GET.get('type', '')
         ctx['selected_classification'] = self.request.GET.get('classification', '')

@@ -281,6 +281,8 @@ def tenant_context(request):
         'is_superadmin': is_superadmin,
         'is_lead_auditor': bool(is_auth and getattr(user, 'is_lead_auditor', False)),
         'is_audit_assistant': bool(is_auth and getattr(user, 'is_audit_assistant', False)),
+        'is_org_admin': bool(is_auth and getattr(user, 'is_org_admin', False)),
+        'can_admin_organization': bool(is_auth and getattr(user, 'can_admin_organization', False)),
         'is_compliance_officer': is_comp_officer,
         'can_final_approve': bool(is_auth and getattr(user, 'can_final_approve', False)),
         'user_mfa_enabled': user_mfa_enabled,

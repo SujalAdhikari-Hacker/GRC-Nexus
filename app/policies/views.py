@@ -61,8 +61,13 @@ class PolicyListView(SavedViewsMixin, DepartmentScopedMixin, CsvExportMixin, Lis
         return qs.order_by('code')
 
     def get_context_data(self, **kwargs):
+        from core.tenancy import org_scoped_category_queryset, resolve_user_active_organization
+
         ctx = super().get_context_data(**kwargs)
-        ctx['categories'] = PolicyCategory.objects.all()
+        active_org = resolve_user_active_organization(
+            self.request.user, organization=getattr(self.request, 'organization', None)
+        )
+        ctx['categories'] = org_scoped_category_queryset(PolicyCategory, active_org)
         ctx['statuses'] = Policy.STATUS_CHOICES
         ctx['search_query'] = self.request.GET.get('q', '')
         ctx['selected_category'] = self.request.GET.get('category', '')

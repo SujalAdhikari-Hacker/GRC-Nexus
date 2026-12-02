@@ -5,7 +5,11 @@ from core.validators import validate_evidence_file
 
 
 class PolicyCategory(models.Model):
-    name = models.CharField(max_length=100, unique=True)
+    organization = models.ForeignKey(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='policy_categories', db_index=True,
+    )
+    name = models.CharField(max_length=100)
     description = models.TextField(blank=True)
 
     history = HistoricalRecords()
@@ -13,6 +17,12 @@ class PolicyCategory(models.Model):
     class Meta:
         verbose_name_plural = 'Policy categories'
         ordering = ['name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'name'],
+                name='unique_policy_cat_per_org',
+            ),
+        ]
 
     def __str__(self):
         return self.name

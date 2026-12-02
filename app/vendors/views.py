@@ -261,13 +261,15 @@ class VendorAssessmentCreateView(LoginRequiredMixin, CreateView):
     def get_form(self, form_class=None):
         form = super().get_form(form_class)
         user = self.request.user
-        # Never let a department user pick another department's vendor.
-        if not user.is_superuser:
-            form.fields['vendor'].queryset = writable_queryset(Vendor.objects.all(), user)
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None or not user.is_superuser:
+            form.fields['vendor'].queryset = writable_queryset(
+                Vendor.objects.all(), user, organization=active_org
+            )
         if self.vendor:
             form.fields['vendor'].initial = self.vendor
             form.fields['vendor'].disabled = True
-        return exclude_anonymous_user_from_form(form, user=user)
+        return exclude_anonymous_user_from_form(form, user=user, organization=active_org)
 
     def form_valid(self, form):
         if self.vendor:

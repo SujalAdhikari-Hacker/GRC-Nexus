@@ -33,12 +33,13 @@
                     <option value="SUPERADMIN" {% if selected_role == 'SUPERADMIN' %}selected{% endif %}>Superadmin</option>
                     <option value="LEAD_AUDITOR" {% if selected_role == 'LEAD_AUDITOR' %}selected{% endif %}>Lead Auditor</option>
                     <option value="AUDIT_ASSISTANT" {% if selected_role == 'AUDIT_ASSISTANT' %}selected{% endif %}>Audit Assistant</option>
+                    <option value="ORG_ADMIN" {% if selected_role == 'ORG_ADMIN' %}selected{% endif %}>Organization Admin</option>
                     <option value="COMPLIANCE_OFFICER" {% if selected_role == 'COMPLIANCE_OFFICER' %}selected{% endif %}>Compliance Officer</option>
                 </select>
             </div>
             <div class="toolbar-btn"><button class="btn btn-sm btn-dark">Filter</button></div>
         </form>
-        {% if user.is_superuser %}
+        {% if can_admin_organization %}
         <div class="list-toolbar-actions">
             <a href="{% url 'core:user_create' %}" class="btn btn-sm btn-primary text-nowrap">+ New User</a>
         </div>
@@ -55,7 +56,7 @@
                     <th scope="col">Organizations</th>
                     <th scope="col" class="text-center">Role</th>
                     <th scope="col" class="text-center">Active</th>
-                    {% if user.is_superuser %}<th scope="col" class="text-center">2FA</th><th scope="col" class="text-end">Actions</th>{% endif %}
+                    {% if can_admin_organization %}<th scope="col" class="text-center">2FA</th><th scope="col" class="text-end">Actions</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -75,13 +76,14 @@
                         {% if u.is_superadmin %}<span class="badge bg-danger">Superadmin</span>
                         {% elif u.is_lead_auditor %}<span class="badge bg-primary">Lead Auditor</span>
                         {% elif u.is_audit_assistant %}<span class="badge bg-info text-dark">Audit Assistant</span>
+                        {% elif u.is_org_admin %}<span class="badge bg-dark">Organization Admin</span>
                         {% else %}<span class="badge bg-secondary">Compliance Officer</span>{% endif %}
                     </td>
                     <td class="text-center">
                         {% if u.is_active %}<i class="bi bi-check-circle-fill text-token-success" title="Active"></i>
                         {% else %}<i class="bi bi-x-circle-fill text-danger" title="Suspended / Inactive"></i>{% endif %}
                     </td>
-                    {% if user.is_superuser %}
+                    {% if can_admin_organization %}
                     <td class="text-center">
                         {% if u.mfa and u.mfa.enabled %}
                             <span class="badge bg-success">Enabled</span>
@@ -90,6 +92,7 @@
                         {% endif %}
                     </td>
                     <td class="text-end text-nowrap">
+                        {% if is_superadmin or not u.is_superadmin and not u.is_auditor %}
                         <div class="d-inline-flex gap-1">
                             {% if u.mfa and u.mfa.enabled %}
                             <form method="post" action="{% url 'core:user_remove_mfa' u.pk %}" class="m-0">
@@ -103,11 +106,14 @@
                             </form>
                             <a href="{% url 'core:user_update' u.pk %}" class="btn btn-sm btn-outline-dark py-0 px-2">Edit</a>
                         </div>
+                        {% else %}
+                        <span class="small text-muted">Platform</span>
+                        {% endif %}
                     </td>
                     {% endif %}
                 </tr>
             {% empty %}
-                <tr><td colspan="{% if user.is_superuser %}8{% else %}6{% endif %}" class="text-center text-muted py-4">No users match your filters.</td></tr>
+                <tr><td colspan="{% if can_admin_organization %}8{% else %}6{% endif %}" class="text-center text-muted py-4">No users match your filters.</td></tr>
             {% endfor %}
             </tbody>
         </table>

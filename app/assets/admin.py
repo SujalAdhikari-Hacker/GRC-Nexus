@@ -23,7 +23,8 @@ def _render_link_list(items):
 
 @admin.register(AssetCategory)
 class AssetCategoryAdmin(SimpleHistoryAdmin):
-    list_display = ('name',)
+    list_display = ('name', 'organization')
+    list_filter = ('organization',)
     search_fields = ('name',)
 
 

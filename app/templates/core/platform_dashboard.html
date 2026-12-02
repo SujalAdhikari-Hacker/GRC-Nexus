@@ -136,6 +136,108 @@
     </div>
 </div>
 
+<div class="row g-3 mb-3">
+    <div class="col-lg-8">
+        <div class="card h-100">
+            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                <strong><i class="bi bi-person-gear"></i> Organization Admins ({{ org_admin_count }})</strong>
+                <span class="small text-muted">Each Admin manages one client company's users, departments &amp; Django base</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover mb-0 align-middle">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Admin Account</th>
+                            <th>Organization</th>
+                            <th>Status</th>
+                            <th class="text-end">Lifecycle Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for oa in org_admins %}
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">{{ oa.get_full_name|default:oa.username }}</div>
+                                <small class="text-muted">{{ oa.username }}{% if oa.email %} · {{ oa.email }}{% endif %}</small>
+                            </td>
+                            <td class="small">
+                                {% for m in oa.organization_memberships.all %}
+                                    <span class="badge bg-light text-dark border">{{ m.organization.name }}</span>
+                                {% empty %}
+                                    <span class="text-muted">{{ oa.department.organization.name|default:"Unassigned" }}</span>
+                                {% endfor %}
+                            </td>
+                            <td>
+                                {% if oa.account_status == 'active' and oa.is_active %}
+                                    <span class="badge bg-success">Active</span>
+                                {% else %}
+                                    <span class="badge bg-danger">Suspended</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end text-nowrap">
+                                <form method="post" action="{% url 'core:platform_auditor_action' oa.pk %}" class="d-inline">
+                                    {% csrf_token %}
+                                    {% if oa.account_status == 'suspended' or not oa.is_active %}
+                                        <button name="action" value="reactivate" class="btn btn-sm btn-outline-success">Reactivate</button>
+                                    {% else %}
+                                        <button name="action" value="suspend" class="btn btn-sm btn-outline-danger">Suspend</button>
+                                    {% endif %}
+                                    <button name="action" value="revoke_sessions" class="btn btn-sm btn-outline-secondary">Revoke Sessions</button>
+                                </form>
+                                <a href="{% url 'core:user_update' oa.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr><td colspan="4" class="text-center text-muted py-4">No Organization Admins created yet.</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card h-100">
+            <div class="card-header bg-white"><strong><i class="bi bi-building-lock"></i> Create Organization Admin</strong></div>
+            <div class="card-body">
+                <form method="post" action="{% url 'core:platform_create_org_admin' %}">
+                    {% csrf_token %}
+                    <div class="mb-2">
+                        <label class="form-label small" for="{{ org_admin_form.organization.id_for_label }}">Target Organization</label>
+                        {{ org_admin_form.organization }}
+                        {% for err in org_admin_form.organization.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small" for="{{ org_admin_form.username.id_for_label }}">Username</label>
+                        {{ org_admin_form.username }}
+                        {% for err in org_admin_form.username.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small" for="{{ org_admin_form.first_name.id_for_label }}">First Name</label>
+                            {{ org_admin_form.first_name }}
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small" for="{{ org_admin_form.last_name.id_for_label }}">Last Name</label>
+                            {{ org_admin_form.last_name }}
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small" for="{{ org_admin_form.email.id_for_label }}">Email</label>
+                        {{ org_admin_form.email }}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small" for="{{ org_admin_form.password.id_for_label }}">Initial Password</label>
+                        {{ org_admin_form.password }}
+                        {% for err in org_admin_form.password.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-dark w-100">Create Organization Admin</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="card">
     <div class="card-header bg-white d-flex justify-content-between align-items-center">
         <strong>All Client Organizations ({{ total_orgs }})</strong>

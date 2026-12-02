@@ -8,7 +8,8 @@ from .models import RiskException
 
 @admin.register(RiskCategory)
 class RiskCategoryAdmin(SimpleHistoryAdmin):
-    list_display = ('name',)
+    list_display = ('name', 'organization')
+    list_filter = ('organization',)
     search_fields = ('name',)
 
 

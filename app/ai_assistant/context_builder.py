@@ -39,7 +39,7 @@ def allowed_ai_action_entities(user, organization=None) -> list[str]:
     elif not getattr(user, 'department_id', None):
         return []
 
-    if getattr(user, 'is_lead_auditor', False):
+    if getattr(user, 'is_lead_auditor', False) or getattr(user, 'is_org_admin', False):
         return ['asset', 'risk', 'ticket', 'vendor', 'incident', 'control', 'policy']
 
     if getattr(user, 'is_audit_assistant', False):

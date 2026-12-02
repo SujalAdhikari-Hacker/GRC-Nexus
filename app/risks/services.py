@@ -453,9 +453,14 @@ def create_baseline_risk_for_asset(asset):
     if existing:
         return existing
 
-    category, _ = RiskCategory.objects.get_or_create(
-        name='Information Security',
-        defaults={'description': 'Auto-generated category for asset-derived risks'},
+    from core.tenancy import get_or_create_org_category
+
+    target_org = getattr(asset, 'organization', None) or getattr(asset.owner_dept, 'organization', None)
+    category, _ = get_or_create_org_category(
+        RiskCategory,
+        'Information Security',
+        organization=target_org,
+        description='Auto-generated category for asset-derived risks',
     )
 
     # Asset criticality (1–4) maps onto the risk impact scale (1–5):

@@ -142,8 +142,13 @@ class RiskListView(SavedViewsMixin, ReportMixin, DepartmentScopedMixin, CsvExpor
         return qs.order_by('-residual_score')
 
     def get_context_data(self, **kwargs):
+        from core.tenancy import org_scoped_category_queryset, resolve_user_active_organization
+
         ctx = super().get_context_data(**kwargs)
-        ctx['categories'] = RiskCategory.objects.all()
+        active_org = resolve_user_active_organization(
+            self.request.user, organization=getattr(self.request, 'organization', None)
+        )
+        ctx['categories'] = org_scoped_category_queryset(RiskCategory, active_org)
         ctx['statuses'] = Risk.STATUS_CHOICES
         ctx['search_query'] = self.request.GET.get('q', '')
         ctx['selected_category'] = self.request.GET.get('category', '')

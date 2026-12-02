@@ -558,3 +558,157 @@ class MultiTenantPlatformTests(TestCase):
         self.assertIsNone(officer_a2.department_id)
         from core.tenancy import get_accessible_organizations
         self.assertEqual(get_accessible_organizations(officer_a2).count(), 0)
+
+    def test_org_admin_tenant_django_base_and_isolated_vendors_categories(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+
+        from assets.models import AssetCategory
+        from core.excel_io import ASSETS, export_workbook, import_rows
+        from policies.models import PolicyCategory
+        from vendors.models import Vendor
+
+        # Superadmin provisions dedicated Organization Admins for Org A and Org B
+        self.client.force_login(self.superadmin)
+        for uname, org in (('org_a_admin', self.org_a), ('org_b_admin', self.org_b)):
+            resp = self.client.post(reverse('core:platform_create_org_admin'), {
+                'organization': str(org.pk),
+                'username': uname,
+                'email': f'{uname}@example.com',
+                'first_name': uname,
+                'last_name': 'Admin',
+                'password': 'OrgAdminPass!2026#',
+            })
+            self.assertRedirects(resp, reverse('core:platform_dashboard'), fetch_redirect_response=False)
+
+        admin_a = User.objects.get(username='org_a_admin')
+        admin_b = User.objects.get(username='org_b_admin')
+        self.assertTrue(admin_a.is_org_admin)
+        self.assertFalse(admin_a.is_staff)
+        self.assertFalse(admin_a.is_superuser)
+        self.assertTrue(admin_a.is_hod)
+        self.assertTrue(admin_a.must_change_password)
+        User.objects.filter(pk__in=[admin_a.pk, admin_b.pk]).update(must_change_password=False)
+        admin_a.refresh_from_db()
+        admin_b.refresh_from_db()
+
+        # Single-org lock enforced for ORG_ADMIN
+        dup = OrganizationMember(user=admin_a, organization=self.org_b, role_in_org=User.ROLE_ORG_ADMIN)
+        with self.assertRaises(ValidationError):
+            dup.full_clean()
+
+        # Org A has AWS & Oracle + custom categories; Org B has MS Office & Meta + custom categories
+        v_aws = Vendor.objects.create(name='AWS', owner_dept=self.dept_a, organization=self.org_a)
+        Vendor.objects.create(name='Oracle', owner_dept=self.dept_a, organization=self.org_a)
+        v_ms = Vendor.objects.create(name='MS Office', owner_dept=self.dept_b, organization=self.org_b)
+        Vendor.objects.create(name='Meta', owner_dept=self.dept_b, organization=self.org_b)
+
+        cat_a = AssetCategory.objects.create(name='Alpha Cloud Infra', organization=self.org_a)
+        cat_b = AssetCategory.objects.create(name='Beta SaaS Suite', organization=self.org_b)
+        RiskCategory.objects.create(name='Alpha FinTech Risk', organization=self.org_a)
+        RiskCategory.objects.create(name='Beta Clinical Risk', organization=self.org_b)
+        PolicyCategory.objects.create(name='Alpha Banking Policy', organization=self.org_a)
+        PolicyCategory.objects.create(name='Beta HIPAA Policy', organization=self.org_b)
+
+        # Org A Admin sees ONLY Org A vendors & categories in UI, forms, Excel, and /org-admin/db/
+        self.client.force_login(admin_a)
+        self.assertEqual(self.client.get('/platform/').status_code, 403)
+        self.assertEqual(self.client.post(reverse('core:org_switch'), {'organization_id': self.org_b.pk}).status_code, 403)
+        self.assertEqual(self.client.get('/admin/', follow=False).status_code, 302)  # rejected from global Superadmin admin
+
+        v_list_a = self.client.get(reverse('vendors:list'))
+        self.assertContains(v_list_a, 'AWS')
+        self.assertContains(v_list_a, 'Oracle')
+        self.assertNotContains(v_list_a, 'MS Office')
+        self.assertNotContains(v_list_a, 'Meta')
+
+        asset_create_a = self.client.get(reverse('assets:create'))
+        self.assertEqual(asset_create_a.status_code, 200)
+        form_a = asset_create_a.context['form']
+        self.assertIn(cat_a.pk, form_a.fields['category'].queryset.values_list('pk', flat=True))
+        self.assertNotIn(cat_b.pk, form_a.fields['category'].queryset.values_list('pk', flat=True))
+        self.assertIn(v_aws.pk, form_a.fields['vendor'].queryset.values_list('pk', flat=True))
+        self.assertNotIn(v_ms.pk, form_a.fields['vendor'].queryset.values_list('pk', flat=True))
+
+        # Org A Admin manages Org A Django Base (/org-admin/db/) cleanly
+        db_idx = self.client.get('/org-admin/db/')
+        self.assertEqual(db_idx.status_code, 200)
+        self.assertContains(db_idx, 'Alpha FinTech')
+
+        db_vendors_a = self.client.get('/org-admin/db/vendors/vendor/')
+        self.assertEqual(db_vendors_a.status_code, 200)
+        self.assertContains(db_vendors_a, 'AWS')
+        self.assertNotContains(db_vendors_a, 'MS Office')
+
+        db_users_a = self.client.get('/org-admin/db/core/user/')
+        self.assertContains(db_users_a, 'mt_officer_a')
+        self.assertNotContains(db_users_a, 'mt_officer_b')
+        self.assertNotContains(db_users_a, 'mt_super')
+
+        # Cross-org direct Django Admin edit on Org B's vendor or user is blocked
+        self.assertIn(self.client.get(f'/org-admin/db/vendors/vendor/{v_ms.pk}/change/').status_code, (302, 403, 404))
+        self.assertIn(self.client.get(f'/org-admin/db/core/user/{self.officer_b.pk}/change/').status_code, (302, 403, 404))
+
+        # Org A Admin can create a custom AssetCategory & Compliance Officer via UI/admin inside Org A
+        db_cat_add = self.client.post('/org-admin/db/assets/assetcategory/add/', {
+            'name': 'Alpha Payment Nodes',
+            'description': 'Org A only category',
+        })
+        self.assertEqual(db_cat_add.status_code, 302)
+        new_cat_a = AssetCategory.objects.get(name='Alpha Payment Nodes')
+        self.assertEqual(new_cat_a.organization_id, self.org_a.pk)
+
+        # Cannot privilege-escalate user role to SUPERADMIN or LEAD_AUDITOR via /admin-ui/users/new/
+        u_form_resp = self.client.get(reverse('core:user_create'))
+        self.assertEqual(u_form_resp.status_code, 200)
+        allowed_roles = {k for k, _ in u_form_resp.context['form'].fields['role'].choices}
+        self.assertEqual(allowed_roles, {User.ROLE_COMPLIANCE_OFFICER, User.ROLE_ORG_ADMIN})
+
+        # Org B Admin sees ONLY Org B vendors (MS Office, Meta) & categories, and Excel import rejects Org A's AWS
+        self.client.force_login(admin_b)
+        db_vendors_b = self.client.get('/org-admin/db/vendors/vendor/')
+        self.assertContains(db_vendors_b, 'MS Office')
+        self.assertContains(db_vendors_b, 'Meta')
+        self.assertNotContains(db_vendors_b, 'AWS')
+        self.assertNotContains(db_vendors_b, 'Alpha Payment Nodes')
+
+        from core.tenancy import reset_current_organization, set_current_organization
+        tok = set_current_organization(self.org_b)
+        try:
+            wb_resp = export_workbook(ASSETS, Asset.objects.none(), include_rows=False, user=admin_b)
+            wb = load_workbook(BytesIO(wb_resp.content))
+            lists_ws = wb['_Options']
+            all_list_vals = {
+                str(cell.value)
+                for row in lists_ws.iter_rows()
+                for cell in row
+                if cell.value is not None
+            }
+            self.assertIn('MS Office', all_list_vals)
+            self.assertIn('Beta SaaS Suite', all_list_vals)
+            self.assertNotIn('AWS', all_list_vals)
+            self.assertNotIn('Alpha Cloud Infra', all_list_vals)
+
+            # Attempting to import an Asset in Org B pointing to Org A's vendor "AWS" must fail cleanly
+            data_ws = wb['Data']
+            headers = [c.value for c in data_ws[1]]
+            row_vals = [''] * len(headers)
+            row_vals[headers.index('Name')] = 'Beta Test Server'
+            row_vals[headers.index('Description')] = 'Description long enough for validation check.'
+            row_vals[headers.index('Vendor')] = 'AWS'
+            data_ws.append(row_vals)
+            buf = BytesIO()
+            wb.save(buf)
+            buf.seek(0)
+            res = import_rows(ASSETS, load_workbook(buf, read_only=True, data_only=True), admin_b)
+            self.assertEqual(res['created'], 0)
+            self.assertEqual(len(res['errors']), 1)
+        finally:
+            reset_current_organization(tok)
+
+        # Compliance Officer & Lead Auditor cannot open /org-admin/db/ (returns 403)
+        self.client.force_login(self.officer_a)
+        self.assertEqual(self.client.get('/org-admin/db/').status_code, 403)
+        self.client.force_login(self.lead_auditor)
+        self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk})
+        self.assertEqual(self.client.get('/org-admin/db/').status_code, 403)

@@ -31,6 +31,11 @@ class CustomUserCreationForm(UserCreationForm):
         super().__init__(*args, **kwargs)
         self._actor = user
         self._organization = resolve_user_active_organization(user, organization=organization)
+        if 'role' in self.fields and user is not None and not getattr(user, 'is_superadmin', False):
+            self.fields['role'].choices = [
+                (User.ROLE_COMPLIANCE_OFFICER, 'Compliance Officer'),
+                (User.ROLE_ORG_ADMIN, 'Organization Admin'),
+            ]
         if 'department' in self.fields:
             _scope_department_field(self.fields['department'], self._organization)
             if self._organization is not None and not self.initial.get('department'):
@@ -60,6 +65,11 @@ class CustomUserChangeForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self._actor = user
         self._organization = resolve_user_active_organization(user, organization=organization)
+        if 'role' in self.fields and user is not None and not getattr(user, 'is_superadmin', False):
+            self.fields['role'].choices = [
+                (User.ROLE_COMPLIANCE_OFFICER, 'Compliance Officer'),
+                (User.ROLE_ORG_ADMIN, 'Organization Admin'),
+            ]
         if 'department' in self.fields:
             cur_dept = getattr(self.instance, 'department_id', None)
             _scope_department_field(self.fields['department'], self._organization, current_pk=cur_dept)

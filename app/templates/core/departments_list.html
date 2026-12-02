@@ -15,7 +15,7 @@
         <h5 class="mb-0">Departments</h5>
         <small class="text-muted">{{ departments|length }} department{{ departments|length|pluralize }}</small>
     </div>
-    {% if user.is_superuser %}
+    {% if can_admin_organization %}
     <a href="{% url 'core:department_create' %}" class="btn btn-sm btn-primary">+ New Department</a>
     {% endif %}
 </div>
@@ -29,7 +29,7 @@
                     <strong>{{ row.dept.name }}</strong>
                     {% if row.dept.parent %}<div class="small text-muted">Parent: {{ row.dept.parent.name }}</div>{% endif %}
                 </div>
-                {% if user.is_superuser %}
+                {% if can_admin_organization %}
                 <a href="{% url 'core:department_update' row.dept.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
                 {% endif %}
             </div>

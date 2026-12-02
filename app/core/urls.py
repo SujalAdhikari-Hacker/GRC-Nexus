@@ -33,6 +33,7 @@ from .tenancy_views import (
     exit_organization,
     platform_auditor_action,
     platform_create_lead_auditor,
+    platform_create_org_admin,
     platform_org_status,
     switch_organization,
 )
@@ -60,6 +61,7 @@ urlpatterns = [
 
     path('platform/', PlatformAdminDashboardView.as_view(), name='platform_dashboard'),
     path('platform/auditors/new/', platform_create_lead_auditor, name='platform_create_auditor'),
+    path('platform/org-admins/new/', platform_create_org_admin, name='platform_create_org_admin'),
     path('platform/auditors/<int:pk>/action/', platform_auditor_action, name='platform_auditor_action'),
     path('platform/organizations/<int:pk>/status/', platform_org_status, name='platform_org_status'),
 

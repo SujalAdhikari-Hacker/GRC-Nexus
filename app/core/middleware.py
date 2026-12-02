@@ -91,7 +91,7 @@ class TenantMiddleware:
                         },
                         status=403,
                     )
-                if getattr(user, 'is_compliance_officer', False):
+                if getattr(user, 'is_compliance_officer', False) or getattr(user, 'is_org_admin', False):
                     locked = get_default_organization_for_user(user)
                     if locked is not None and str(locked.pk) != raw_override:
                         return render(
@@ -99,14 +99,14 @@ class TenantMiddleware:
                             '403.html',
                             {
                                 'request_path': request.path,
-                                'message': 'Compliance Officers cannot switch client organizations.',
+                                'message': 'Single-organization accounts cannot switch client organizations.',
                             },
                             status=403,
                         )
                 from .models import Organization
                 override_org = Organization.objects.filter(pk=int(raw_override)).first()
 
-            if getattr(user, 'is_compliance_officer', False):
+            if getattr(user, 'is_compliance_officer', False) or getattr(user, 'is_org_admin', False):
                 request.organization = get_default_organization_for_user(user)
             elif override_org is not None and request.headers.get('X-Organization-ID'):
                 request.organization = override_org
@@ -302,7 +302,7 @@ class SecurityHeadersMiddleware:
         response = self.get_response(request)
 
         nonce = getattr(request, 'csp_nonce', '')
-        if request.path.startswith('/admin/'):
+        if request.path.startswith(('/admin/', '/org-admin/db/')):
             csp = _CSP_ADMIN
         else:
             csp = _CSP_APP.format(nonce=nonce)
@@ -394,7 +394,7 @@ class AuditContextMiddleware:
             'ip_address': (client_ip(request) or '')[:64],
             'user_agent': (request.META.get('HTTP_USER_AGENT', '') or '')[:300],
             'request_id': (getattr(request, 'request_id', '') or '')[:64],
-            'source': 'admin' if path.startswith('/admin/') else 'web',
+            'source': 'admin' if path.startswith(('/admin/', '/org-admin/db/')) else 'web',
         })
         try:
             return self.get_response(request)

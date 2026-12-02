@@ -524,26 +524,30 @@ def _dynamic_relation_options(related_model, user=None):
         return list(qs.order_by('name').values_list('name', flat=True))
 
     if related_model is User:
+        from core.tenancy import organization_user_ids
+
         qs = real_users().filter(is_active=True)
-        if is_auth and not getattr(user, 'is_superadmin', False):
-            if org is not None:
-                qs = qs.filter(
-                    Q(department__organization=org) | Q(organization_memberships__organization=org)
-                ).distinct()
-            elif getattr(user, 'department_id', None):
+        if org is not None:
+            qs = qs.filter(pk__in=organization_user_ids(org))
+        elif is_auth and not getattr(user, 'is_superadmin', False):
+            if getattr(user, 'department_id', None):
                 qs = qs.filter(department_id=user.department_id)
             else:
                 qs = qs.none()
         return list(qs.order_by('username').values_list('username', flat=True))
 
     if related_model in (RiskCategory, AssetCategory, PolicyCategory):
-        return list(related_model.objects.order_by('name').values_list('name', flat=True))
+        from core.tenancy import org_scoped_category_queryset
+
+        return list(
+            org_scoped_category_queryset(related_model, org).values_list('name', flat=True)
+        )
 
     if related_model is Vulnerability:
         qs = Vulnerability.objects.order_by('-cve_id', 'title')[:1000]
         return [v.cve_id or v.title for v in qs if (v.cve_id or v.title)]
 
-    qs = scope_queryset(related_model.objects.all(), user) if is_auth else related_model.objects.all()
+    qs = scope_queryset(related_model.objects.all(), user, organization=org) if is_auth else related_model.objects.all()
     if related_model is Vendor:
         return list(qs.order_by('name').values_list('name', flat=True))
     if related_model is Policy:
@@ -780,15 +784,66 @@ def _resolve(entity, row, id_index, user):
 
 
 def _parse_column_value(column, value, user=None):
-    """Parse a cell using tenant/org context when resolving ambiguous names like Department."""
-    if column.attr == 'owner_dept' and user is not None:
+    """Parse a cell using strict tenant/org context so names never cross orgs."""
+    if user is not None and getattr(user, 'is_authenticated', False):
         active_org = _active_org_for_user(user)
-        if active_org is not None:
-            name = str(value).strip()
-            dept = Department.objects.filter(organization=active_org, name__iexact=name).first()
+        raw = str(value).strip()
+        if column.attr == 'owner_dept' and active_org is not None:
+            dept = Department.objects.filter(organization=active_org, name__iexact=raw).first()
             if dept is None:
-                raise ValueError(f'unknown department "{name}" in organization "{active_org.name}"')
+                raise ValueError(f'unknown department "{raw}" in organization "{active_org.name}"')
             return dept
+        if column.attr == 'vendor':
+            qs = scope_queryset(Vendor.objects.all(), user, organization=active_org)
+            vendor = qs.filter(name__iexact=raw).first()
+            if vendor is None:
+                raise ValueError(f'unknown vendor "{raw}"')
+            return vendor
+        if column.attr == 'category':
+            from core.tenancy import org_scoped_category_queryset
+
+            cat_map = {
+                _risk_category: (RiskCategory, 'risk category'),
+                _asset_category: (AssetCategory, 'asset category'),
+                _policy_category: (PolicyCategory, 'policy category'),
+            }
+            if column.parse in cat_map:
+                target_cls, label = cat_map[column.parse]
+                cat = (
+                    org_scoped_category_queryset(target_cls, active_org)
+                    .filter(name__iexact=raw)
+                    .order_by('-organization_id')
+                    .first()
+                )
+                if cat is None:
+                    raise ValueError(f'unknown {label} "{raw}"')
+                return cat
+        if column.attr in ('owner_user', 'auditor_lead', 'assessor', 'tester') and active_org is not None:
+            from core.tenancy import organization_users_queryset
+
+            u = organization_users_queryset(active_org).filter(username__iexact=raw).first()
+            if u is None:
+                raise ValueError(f'unknown user "{raw}" in organization "{active_org.name}"')
+            return u
+        if column.attr in ('control', 'audit', 'policy', 'risk', 'asset'):
+            model_map = {
+                'control': (Control, 'code__iexact', 'control code'),
+                'audit': (Audit, 'name__iexact', 'audit'),
+                'policy': (Policy, 'code__iexact', 'policy'),
+                'risk': (Risk, 'title__iexact', 'risk'),
+            }
+            if column.attr in model_map:
+                cls, lookup, lbl = model_map[column.attr]
+                obj = scope_queryset(cls.objects.all(), user, organization=active_org).filter(**{lookup: raw}).first()
+                if obj is None:
+                    raise ValueError(f'unknown {lbl} "{raw}"')
+                return obj
+            if column.attr == 'asset':
+                a_qs = scope_queryset(Asset.objects.all(), user, organization=active_org)
+                obj = a_qs.filter(asset_id__iexact=raw).first() or a_qs.filter(name__iexact=raw).first()
+                if obj is None:
+                    raise ValueError(f'unknown asset "{raw}"')
+                return obj
     return column.parse(value)
 
 

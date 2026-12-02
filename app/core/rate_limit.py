@@ -100,9 +100,10 @@ _AUTH_EXACT = frozenset({
     '/login/',
     '/password-change/',
     '/admin/login/',
+    '/org-admin/db/login/',
 })
 _AUTH_PREFIXES = ('/mfa/',)
-_SKIP_PREFIXES = ('/static/', '/favicon.ico', '/admin/jsi18n/')
+_SKIP_PREFIXES = ('/static/', '/favicon.ico', '/admin/jsi18n/', '/org-admin/db/jsi18n/')
 
 
 def request_limit_for(request):

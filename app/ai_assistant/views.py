@@ -26,7 +26,11 @@ from risks.services import recalculate_risk
 from tickets.models import Ticket
 from vendors.models import Vendor
 
-from core.tenancy import resolve_user_active_organization, user_can_access_organization
+from core.tenancy import (
+    get_or_create_org_category,
+    resolve_user_active_organization,
+    user_can_access_organization,
+)
 
 from .client import ai_chat, ai_evaluate_risk, ai_health, ai_policies, ai_reload_kb
 from .context_builder import allowed_ai_action_entities, build_tenant_grc_context
@@ -266,9 +270,11 @@ def ai_stage_risk_view(request):
     if target_org is not None and not user_can_access_organization(request.user, target_org):
         raise PermissionDenied('You do not have access to this organization.')
 
-    category, _ = RiskCategory.objects.get_or_create(
-        name='Information Security',
-        defaults={'description': 'Security risks staged via AI Co-Pilot or scanners'},
+    category, _ = get_or_create_org_category(
+        RiskCategory,
+        'Information Security',
+        organization=target_org,
+        description='Security risks staged via AI Co-Pilot or scanners',
     )
     risk = Risk.objects.create(
         title=title,
@@ -369,9 +375,11 @@ def ai_execute_action_view(request):
                     return JsonResponse({'ok': False, 'error': 'Invalid IPv4/IPv6 address.'}, status=400)
             hostname = text(request.POST.get('hostname', ''), 'hostname', 200, allow_blank=True, strip=True)
             description = text(request.POST.get('description', ''), 'description', 2000, allow_blank=True, strip=True)
-            category, _ = AssetCategory.objects.get_or_create(
-                name='General',
-                defaults={'description': 'General organizational assets'},
+            category, _ = get_or_create_org_category(
+                AssetCategory,
+                'General',
+                organization=target_org,
+                description='General organizational assets',
             )
             obj = Asset.objects.create(
                 name=name,
@@ -404,9 +412,11 @@ def ai_execute_action_view(request):
                 'treatment_strategy',
                 default='mitigate',
             )
-            category, _ = RiskCategory.objects.get_or_create(
-                name='Information Security',
-                defaults={'description': 'Security risks staged via AI Co-Pilot or scanners'},
+            category, _ = get_or_create_org_category(
+                RiskCategory,
+                'Information Security',
+                organization=target_org,
+                description='Security risks staged via AI Co-Pilot or scanners',
             )
             obj = Risk.objects.create(
                 title=title,

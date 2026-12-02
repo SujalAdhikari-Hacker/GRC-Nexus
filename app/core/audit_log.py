@@ -358,7 +358,7 @@ def record_audit_event(
         ip_address = (client_ip(request) or '')[:64]
         user_agent = (request.META.get('HTTP_USER_AGENT', '') or '')[:300]
         request_id = (getattr(request, 'request_id', '') or '')[:64]
-        default_source = 'admin' if path.startswith('/admin/') else 'web'
+        default_source = 'admin' if path.startswith(('/admin/', '/org-admin/db/')) else 'web'
         if organization is None:
             organization = getattr(request, 'organization', None)
     else:
@@ -371,7 +371,7 @@ def record_audit_event(
         ip_address = (ctx.get('ip_address') or '')[:64]
         user_agent = (ctx.get('user_agent') or '')[:300]
         request_id = (ctx.get('request_id') or '')[:64]
-        default_source = ctx.get('source') or ('admin' if path.startswith('/admin/') else ('web' if path else 'cli'))
+        default_source = ctx.get('source') or ('admin' if path.startswith(('/admin/', '/org-admin/db/')) else ('web' if path else 'cli'))
         if organization is None:
             organization = ctx.get('organization')
 

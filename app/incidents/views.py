@@ -281,9 +281,14 @@ class IncidentRaiseRiskView(ChangeScopedMixin, SingleObjectMixin, View):
             )
             return redirect('incidents:detail', pk=incident.pk)
 
-        category, _ = RiskCategory.objects.get_or_create(
-            name='Security incident',
-            defaults={'description': 'Risks raised from the incident register.'},
+        from core.tenancy import get_or_create_org_category
+
+        target_org = getattr(incident, 'organization', None) or getattr(incident.owner_dept, 'organization', None)
+        category, _ = get_or_create_org_category(
+            RiskCategory,
+            'Security incident',
+            organization=target_org,
+            description='Risks raised from the incident register.',
         )
         severity_to_score = {'critical': 5, 'high': 4, 'medium': 3, 'low': 2}
         risk = Risk.objects.create(
