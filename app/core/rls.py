@@ -104,6 +104,7 @@ OVERSIGHT_EXCLUDED_TABLES = {
     'core_usermfa',
     'core_notification',
     'core_historicalnotification',
+    'ai_assistant_aichatmessage',
 }
 
 
@@ -184,9 +185,9 @@ def _expression(table, columns):
     user = "nullif(current_setting('app.user_id', true), '')::bigint"
     org = "nullif(current_setting('app.organization_id', true), '')::bigint"
 
-    # TOTP secrets and hashed backup codes are per-user data and must never be
-    # visible to another ordinary account, even through a missed ORM filter.
-    if table == 'core_usermfa' and 'user_id' in columns:
+    # TOTP secrets, backup codes, and private AI chat transcripts are strictly
+    # per-user data and must never be visible to another account in SQL.
+    if table in ('core_usermfa', 'ai_assistant_aichatmessage') and 'user_id' in columns:
         return f'{bypass} OR user_id = {user}'
 
     if 'organization_id' in columns:

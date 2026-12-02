@@ -224,3 +224,111 @@ class AIAssistantTests(TestCase):
             self.assertTrue(d['ok'])
             obj = model_cls.objects.get(pk=d['id'])
             self.assertEqual(obj.organization_id, self.org_a.pk)
+
+    def test_chat_persists_per_user_and_per_organization(self):
+        from ai_assistant.models import AIChatMessage
+
+        # 1. Lead Auditor chats inside Org A
+        self.client.force_login(self.lead_auditor)
+        session = self.client.session
+        session['active_organization_id'] = self.org_a.pk
+        session.save()
+
+        mock_reply_a = {
+            'ok': True,
+            'data': {
+                'reply': 'Alpha private guidance.',
+                'intent': 'policy_query',
+                'citations': [{'citation': '[ISO-27001 §A.8.8]', 'content': 'Vuln remediation.'}],
+            },
+        }
+        with patch('ai_assistant.views.ai_chat', return_value=mock_reply_a):
+            r1 = self.client.post(reverse('ai_assistant:chat'), {'message': 'Alpha question'})
+            self.assertEqual(r1.status_code, 200)
+            self.assertTrue(r1.json()['message_id'])
+
+        # Reloading /ai/ as Lead Auditor inside Org A restores the conversation
+        with patch('ai_assistant.views.ai_health', return_value={'online': True, 'kb_ready': True, 'chunk_count': 1000}), \
+             patch('ai_assistant.views.ai_policies', return_value=[]):
+            page_a = self.client.get(reverse('ai_assistant:index'))
+            self.assertContains(page_a, 'Alpha question')
+            self.assertContains(page_a, 'Alpha private guidance.')
+
+        # 2. Compliance Officer inside the SAME Org A NEVER sees Lead Auditor's chat
+        self.client.force_login(self.compliance_officer)
+        with patch('ai_assistant.views.ai_health', return_value={'online': True, 'kb_ready': True, 'chunk_count': 1000}), \
+             patch('ai_assistant.views.ai_policies', return_value=[]):
+            page_co = self.client.get(reverse('ai_assistant:index'))
+            self.assertNotContains(page_co, 'Alpha question')
+            self.assertNotContains(page_co, 'Alpha private guidance.')
+
+        mock_reply_co = {'ok': True, 'data': {'reply': 'Officer private answer.', 'intent': 'policy_query', 'citations': []}}
+        with patch('ai_assistant.views.ai_chat', return_value=mock_reply_co):
+            self.client.post(reverse('ai_assistant:chat'), {'message': 'Officer question'})
+
+        # Clearing Compliance Officer's chat leaves Lead Auditor's chat untouched
+        clr = self.client.post(reverse('ai_assistant:clear_chat'))
+        self.assertEqual(clr.status_code, 200)
+        self.assertEqual(AIChatMessage.objects.filter(user=self.compliance_officer).count(), 0)
+        self.assertEqual(AIChatMessage.objects.filter(user=self.lead_auditor, organization=self.org_a).count(), 2)
+
+        # 3. Lead Auditor switching to Org B has a clean separate thread
+        OrganizationMember.objects.create(
+            user=self.lead_auditor, organization=self.org_b, role_in_org=User.ROLE_LEAD_AUDITOR,
+        )
+        self.client.force_login(self.lead_auditor)
+        session = self.client.session
+        session['active_organization_id'] = self.org_b.pk
+        session.save()
+        with patch('ai_assistant.views.ai_health', return_value={'online': True, 'kb_ready': True, 'chunk_count': 1000}), \
+             patch('ai_assistant.views.ai_policies', return_value=[]):
+            page_b = self.client.get(reverse('ai_assistant:index'))
+            self.assertNotContains(page_b, 'Alpha question')
+
+    def test_ai_context_and_actions_respect_logged_in_user_rbac(self):
+        from vendors.models import Vendor
+        from ai_assistant.context_builder import build_tenant_grc_context
+
+        Vendor.objects.create(
+            name='Alpha Secret Cloud Vendor',
+            owner_dept=self.dept_a,
+            organization=self.org_a,
+        )
+
+        # Compliance Officer gets Org A scope ONLY and restricted modules (Vendors/Vulns) hidden
+        co_ctx = build_tenant_grc_context(self.compliance_officer, organization=self.org_a)
+        self.assertEqual(co_ctx['organization_name'], 'AI Org Alpha')
+        self.assertEqual(co_ctx['assets_count'], 1)
+        self.assertIsNone(co_ctx['findings_open'])
+        self.assertEqual(co_ctx['recent_vendors'], [])
+        self.assertIn('vendors', co_ctx['restricted_modules'])
+        self.assertNotIn('vendor', co_ctx['allowed_actions'])
+        self.assertNotIn('ticket', co_ctx['allowed_actions'])
+
+        # Compliance Officer without HOD cannot create Vendor or Ticket via AI action endpoint
+        self.client.force_login(self.compliance_officer)
+        r_vendor = self.client.post(
+            reverse('ai_assistant:execute_action'),
+            {'entity_type': 'vendor', 'name': 'Forbidden Vendor'},
+        )
+        self.assertEqual(r_vendor.status_code, 403)
+        r_ticket = self.client.post(
+            reverse('ai_assistant:execute_action'),
+            {'entity_type': 'ticket', 'title': 'Forbidden Ticket'},
+        )
+        self.assertEqual(r_ticket.status_code, 403)
+
+        # Asset creation IS allowed for Compliance Officer in Org A
+        r_asset = self.client.post(
+            reverse('ai_assistant:execute_action'),
+            {'entity_type': 'asset', 'name': 'Officer Allowed Asset'},
+        )
+        self.assertEqual(r_asset.status_code, 200)
+        self.assertEqual(Asset.objects.get(pk=r_asset.json()['id']).organization_id, self.org_a.pk)
+
+        # Unassigned user with no org & no dept gets empty context and 403 on action
+        unassigned = User.objects.create_user('ai_unassigned', password=self.password, role=User.ROLE_COMPLIANCE_OFFICER)
+        u_ctx = build_tenant_grc_context(unassigned)
+        self.assertEqual(u_ctx['organization_name'], 'No Assigned Organization')
+        self.assertEqual(u_ctx['assets_count'], 0)
+        self.assertEqual(u_ctx['allowed_actions'], [])

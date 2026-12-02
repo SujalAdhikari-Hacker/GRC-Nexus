@@ -26,8 +26,31 @@ from risks.services import recalculate_risk
 from tickets.models import Ticket
 from vendors.models import Vendor
 
+from core.tenancy import resolve_user_active_organization, user_can_access_organization
+
 from .client import ai_chat, ai_evaluate_risk, ai_health, ai_policies, ai_reload_kb
-from .context_builder import build_tenant_grc_context
+from .context_builder import allowed_ai_action_entities, build_tenant_grc_context
+from .models import AIChatMessage
+
+
+def _resolved_ai_org(request):
+    return resolve_user_active_organization(
+        request.user, organization=getattr(request, 'organization', None)
+    )
+
+
+def _stamp_message_action(user, raw_message_id, key, value):
+    try:
+        mid = int(raw_message_id)
+    except (TypeError, ValueError):
+        return
+    msg = AIChatMessage.objects.filter(pk=mid, user=user).first()
+    if msg is None:
+        return
+    payload = dict(msg.payload or {})
+    payload[key] = value
+    msg.payload = payload
+    msg.save(update_fields=['payload'])
 
 PRESET_PROMPTS = [
     {
@@ -63,11 +86,28 @@ class AIAssistantView(LoginRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        active_org = getattr(self.request, 'organization', None)
+        active_org = _resolved_ai_org(self.request)
+        saved = list(
+            AIChatMessage.objects.filter(
+                user=self.request.user,
+                organization=active_org,
+            ).order_by('-created_at', '-pk')[:60]
+        )
+        saved.reverse()
         ctx['ai_health'] = ai_health()
         ctx['ai_policies'] = ai_policies()
         ctx['grc_context'] = build_tenant_grc_context(self.request.user, organization=active_org)
         ctx['preset_prompts'] = PRESET_PROMPTS
+        ctx['initial_messages'] = [
+            {
+                'id': m.pk,
+                'role': m.role,
+                'content': m.content,
+                'intent': m.intent,
+                'payload': m.payload or {},
+            }
+            for m in saved
+        ]
         return ctx
 
 
@@ -85,26 +125,77 @@ def ai_chat_view(request):
     except InvalidInput as exc:
         return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
 
-    history = []
-    if raw_history:
-        try:
-            parsed = json.loads(raw_history)
-            if isinstance(parsed, list):
-                for item in parsed[-12:]:
-                    if isinstance(item, dict) and item.get('role') in ('user', 'assistant'):
-                        content = str(item.get('content', ''))[:4000].strip()
-                        if content:
-                            history.append({'role': item['role'], 'content': content})
-        except (ValueError, TypeError):
-            history = []
+    active_org = _resolved_ai_org(request)
+    saved_turns = list(
+        AIChatMessage.objects.filter(
+            user=request.user,
+            organization=active_org,
+        ).order_by('-created_at', '-pk')[:12]
+    )
+    saved_turns.reverse()
+    if saved_turns:
+        history = [
+            {'role': m.role, 'content': m.content[:4000]}
+            for m in saved_turns
+            if m.role in ('user', 'assistant') and m.content.strip()
+        ]
+    else:
+        history = []
+        if raw_history:
+            try:
+                parsed = json.loads(raw_history)
+                if isinstance(parsed, list):
+                    for item in parsed[-12:]:
+                        if isinstance(item, dict) and item.get('role') in ('user', 'assistant'):
+                            content = str(item.get('content', ''))[:4000].strip()
+                            if content:
+                                history.append({'role': item['role'], 'content': content})
+            except (ValueError, TypeError):
+                history = []
 
-    active_org = getattr(request, 'organization', None)
     grc_context = build_tenant_grc_context(request.user, organization=active_org)
     res = ai_chat(message, history=history, grc_context=grc_context)
     if not res.get('ok'):
         return JsonResponse({'ok': False, 'error': res.get('error', 'AI engine offline.')}, status=503)
 
-    return JsonResponse({'ok': True, 'data': res['data'], 'grc_context': grc_context})
+    data = res['data'] or {}
+    AIChatMessage.objects.create(
+        user=request.user,
+        organization=active_org,
+        role=AIChatMessage.ROLE_USER,
+        content=message,
+        intent='user',
+    )
+    msg_payload = {}
+    for key in ('citations', 'risk_score', 'risk_register_draft', 'workspace_action'):
+        if data.get(key) is not None:
+            msg_payload[key] = data[key]
+    assistant_msg = AIChatMessage.objects.create(
+        user=request.user,
+        organization=active_org,
+        role=AIChatMessage.ROLE_ASSISTANT,
+        content=data.get('reply', ''),
+        intent=data.get('intent', ''),
+        payload=msg_payload,
+    )
+
+    return JsonResponse({
+        'ok': True,
+        'message_id': assistant_msg.pk,
+        'data': data,
+        'grc_context': grc_context,
+    })
+
+
+@login_required
+@require_POST
+def ai_clear_chat_view(request):
+    active_org = _resolved_ai_org(request)
+    deleted, _ = AIChatMessage.objects.filter(
+        user=request.user,
+        organization=active_org,
+    ).delete()
+    return JsonResponse({'ok': True, 'deleted': deleted})
 
 
 @login_required
@@ -162,13 +253,18 @@ def ai_stage_risk_view(request):
     except InvalidInput as exc:
         return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
 
-    active_org = getattr(request, 'organization', None)
+    active_org = _resolved_ai_org(request)
+    if 'risk' not in allowed_ai_action_entities(request.user, organization=active_org):
+        raise PermissionDenied('Your account role does not allow staging risks.')
     dept = _resolve_risk_department(request.user, active_org)
     if dept is None:
         return JsonResponse(
             {'ok': False, 'error': 'No target department available for your account.'},
             status=400,
         )
+    target_org = active_org or dept.organization
+    if target_org is not None and not user_can_access_organization(request.user, target_org):
+        raise PermissionDenied('You do not have access to this organization.')
 
     category, _ = RiskCategory.objects.get_or_create(
         name='Information Security',
@@ -179,7 +275,7 @@ def ai_stage_risk_view(request):
         description=description,
         category=category,
         owner_dept=dept,
-        organization=active_org or dept.organization,
+        organization=target_org,
         owner_user=request.user,
         likelihood=likelihood,
         impact=impact,
@@ -200,16 +296,23 @@ def ai_stage_risk_view(request):
         object_id=str(risk.pk),
         object_repr=risk.title,
         record_department=dept.name,
-        organization=active_org,
+        organization=target_org,
         summary=f'{request.user.username} staged AI-recommended risk "{risk.title}".',
         request=request,
+    )
+    risk_url = reverse('risks:detail', kwargs={'pk': risk.pk})
+    _stamp_message_action(
+        request.user,
+        request.POST.get('message_id'),
+        'staged_risk',
+        {'risk_id': risk.pk, 'risk_url': risk_url},
     )
 
     return JsonResponse({
         'ok': True,
         'risk_id': risk.pk,
         'title': risk.title,
-        'risk_url': reverse('risks:detail', kwargs={'pk': risk.pk}),
+        'risk_url': risk_url,
     })
 
 
@@ -226,7 +329,10 @@ def ai_execute_action_view(request):
     except InvalidInput as exc:
         return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
 
-    active_org = getattr(request, 'organization', None)
+    active_org = _resolved_ai_org(request)
+    if entity_type not in allowed_ai_action_entities(request.user, organization=active_org):
+        raise PermissionDenied(f'Your account role does not allow creating {entity_type} records.')
+
     dept = _resolve_risk_department(request.user, active_org)
     if dept is None:
         return JsonResponse(
@@ -234,6 +340,8 @@ def ai_execute_action_view(request):
             status=400,
         )
     target_org = active_org or dept.organization
+    if target_org is not None and not user_can_access_organization(request.user, target_org):
+        raise PermissionDenied('You do not have access to this organization.')
 
     try:
         if entity_type == 'asset':
@@ -464,6 +572,12 @@ def ai_execute_action_view(request):
         request=request,
     )
 
+    _stamp_message_action(
+        request.user,
+        request.POST.get('message_id'),
+        'executed_action',
+        {'entity_type': entity_type, 'ref': ref, 'detail_url': detail_url},
+    )
     updated_ctx = build_tenant_grc_context(request.user, organization=active_org)
     return JsonResponse({
         'ok': True,

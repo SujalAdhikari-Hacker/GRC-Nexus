@@ -38,7 +38,9 @@
             <i class="bi bi-buildings"></i> {{ grc_context.organization_name }}
         </span>
         <span class="badge bg-light text-dark border" id="ctxAssetsBadge">
-            Assets: {{ grc_context.assets_count }} &middot; Open Findings: {{ grc_context.findings_open }} &middot; Active Risks: {{ grc_context.risks_active }}
+            Assets: {{ grc_context.assets_count }}
+            {% if grc_context.findings_open is not None %} &middot; Open Findings: {{ grc_context.findings_open }}{% endif %}
+            &middot; Active Risks: {{ grc_context.risks_active }}
         </span>
     </div>
 </div>
@@ -68,7 +70,12 @@
             <div class="col-lg-8">
                 <div class="card">
                     <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                        <strong><i class="bi bi-robot text-primary"></i> Security &amp; Compliance Conversation</strong>
+                        <div>
+                            <strong><i class="bi bi-robot text-primary"></i> Security &amp; Compliance Conversation</strong>
+                            <div class="text-muted" style="font-size:0.75rem;">
+                                Private history for <strong>{{ request.user.username }}</strong> ({{ grc_context.user_role }}) &middot; {{ grc_context.organization_name }}
+                            </div>
+                        </div>
                         <button type="button" class="btn btn-sm btn-outline-secondary" id="clearChatBtn">
                             <i class="bi bi-trash"></i> Reset Chat
                         </button>
@@ -111,7 +118,9 @@
                     <ul class="list-group list-group-flush small">
                         <li class="list-group-item d-flex justify-content-between"><span>Active Organization</span><strong>{{ grc_context.organization_name }}</strong></li>
                         <li class="list-group-item d-flex justify-content-between"><span>Active Assets</span><strong id="ctxAssetsCount">{{ grc_context.assets_count }}</strong></li>
+                        {% if grc_context.findings_open is not None %}
                         <li class="list-group-item d-flex justify-content-between"><span>Open Findings (Critical)</span><strong id="ctxFindingsCount">{{ grc_context.findings_open }} ({{ grc_context.findings_critical }})</strong></li>
+                        {% endif %}
                         <li class="list-group-item d-flex justify-content-between"><span>Open Risks (Breached)</span><strong id="ctxRisksCount">{{ grc_context.risks_active }} ({{ grc_context.risks_breached }})</strong></li>
                         <li class="list-group-item d-flex justify-content-between"><span>Controls Implemented</span><strong id="ctxControlsCount">{{ grc_context.controls_implemented }} / {{ grc_context.controls_total }}</strong></li>
                         <li class="list-group-item d-flex justify-content-between"><span>Avg Readiness</span><strong id="ctxReadinessCount">{{ grc_context.avg_readiness }}%</strong></li>
@@ -218,6 +227,7 @@
     </div>
 </div>
 
+{{ initial_messages|json_script:"aiInitialMessages" }}
 <script nonce="{{ csp_nonce }}">
 (function () {
     var csrfMeta = document.body.getAttribute('hx-headers');
@@ -261,12 +271,19 @@
         if (!ctx) return;
         var badge = document.getElementById('ctxAssetsBadge');
         if (badge) {
-            badge.textContent = 'Assets: ' + ctx.assets_count + ' · Open Findings: ' + ctx.findings_open + ' · Active Risks: ' + ctx.risks_active;
+            var parts = ['Assets: ' + ctx.assets_count];
+            if (ctx.findings_open !== null && ctx.findings_open !== undefined) {
+                parts.push('Open Findings: ' + ctx.findings_open);
+            }
+            parts.push('Active Risks: ' + ctx.risks_active);
+            badge.textContent = parts.join(' · ');
         }
         var assetsEl = document.getElementById('ctxAssetsCount');
         if (assetsEl) assetsEl.textContent = ctx.assets_count;
         var findEl = document.getElementById('ctxFindingsCount');
-        if (findEl) findEl.textContent = ctx.findings_open + ' (' + ctx.findings_critical + ')';
+        if (findEl && ctx.findings_open !== null && ctx.findings_open !== undefined) {
+            findEl.textContent = ctx.findings_open + ' (' + ctx.findings_critical + ')';
+        }
         var risksEl = document.getElementById('ctxRisksCount');
         if (risksEl) risksEl.textContent = ctx.risks_active + ' (' + ctx.risks_breached + ')';
         var ctrlsEl = document.getElementById('ctxControlsCount');
@@ -315,7 +332,7 @@
         return col;
     }
 
-    function buildWorkspaceActionCard(action) {
+    function buildWorkspaceActionCard(action, messageId, executedAction) {
         var fields = action.fields || {};
         var etype = action.entity_type;
         var label = action.label || etype;
@@ -373,6 +390,19 @@
         btnBar.className = 'd-flex flex-wrap align-items-center gap-2';
         var execBtn = document.createElement('button');
         execBtn.type = 'button';
+        if (executedAction && executedAction.detail_url) {
+            execBtn.className = 'btn btn-sm btn-success';
+            execBtn.disabled = true;
+            execBtn.innerHTML = '<i class="bi bi-check2"></i> Created ' + escapeHtml(executedAction.ref || '');
+            var doneLink = document.createElement('a');
+            doneLink.href = executedAction.detail_url;
+            doneLink.className = 'btn btn-sm btn-outline-dark';
+            doneLink.textContent = 'View ' + label + ' ->';
+            btnBar.appendChild(execBtn);
+            btnBar.appendChild(doneLink);
+            card.appendChild(btnBar);
+            return card;
+        }
         execBtn.className = 'btn btn-sm btn-primary';
         execBtn.innerHTML = '<i class="bi bi-check2-circle"></i> Create ' + escapeHtml(label);
 
@@ -380,6 +410,7 @@
             execBtn.disabled = true;
             execBtn.textContent = 'Creating...';
             var payload = {entity_type: etype, description: fields.description || ''};
+            if (messageId) payload.message_id = String(messageId);
             card.querySelectorAll('[data-field]').forEach(function (el) {
                 payload[el.getAttribute('data-field')] = el.value;
             });
@@ -451,56 +482,73 @@
             var draft = payload.risk_register_draft;
             var btn = document.createElement('button');
             btn.type = 'button';
-            btn.className = 'btn btn-sm btn-outline-danger mb-2';
-            btn.innerHTML = '<i class="bi bi-plus-circle"></i> Stage to Risk Register';
-            btn.addEventListener('click', function () {
+            if (payload.staged_risk && payload.staged_risk.risk_url) {
+                btn.className = 'btn btn-sm btn-success mb-2';
                 btn.disabled = true;
-                btn.textContent = 'Staging...';
-                var params = new URLSearchParams({
-                    title: draft.title || 'AI Security Finding Risk',
-                    description: draft.description || '',
-                    likelihood: String(draft.likelihood || 3),
-                    impact: String(draft.impact_overall || 3),
-                    treatment_strategy: draft.recommended_treatment || 'mitigate'
-                });
-                fetch('{% url "ai_assistant:stage_risk" %}', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-CSRFToken': csrfToken
-                    },
-                    body: params.toString()
-                })
-                .then(function (r) { return r.json(); })
-                .then(function (res) {
-                    if (res.ok) {
-                        btn.className = 'btn btn-sm btn-success mb-2';
-                        btn.innerHTML = '<i class="bi bi-check2"></i> Staged';
-                        var link = document.createElement('a');
-                        link.href = res.risk_url;
-                        link.className = 'btn btn-sm btn-outline-dark ms-2 mb-2';
-                        link.textContent = 'View Risk ->';
-                        btn.parentNode.insertBefore(link, btn.nextSibling);
-                    } else {
+                btn.innerHTML = '<i class="bi bi-check2"></i> Staged';
+                wrap.innerHTML = html;
+                var stagedBar = document.createElement('div');
+                stagedBar.appendChild(btn);
+                var stagedLink = document.createElement('a');
+                stagedLink.href = payload.staged_risk.risk_url;
+                stagedLink.className = 'btn btn-sm btn-outline-dark ms-2 mb-2';
+                stagedLink.textContent = 'View Risk ->';
+                stagedBar.appendChild(stagedLink);
+                wrap.appendChild(stagedBar);
+            } else {
+                btn.className = 'btn btn-sm btn-outline-danger mb-2';
+                btn.innerHTML = '<i class="bi bi-plus-circle"></i> Stage to Risk Register';
+                btn.addEventListener('click', function () {
+                    btn.disabled = true;
+                    btn.textContent = 'Staging...';
+                    var reqData = {
+                        title: draft.title || 'AI Security Finding Risk',
+                        description: draft.description || '',
+                        likelihood: String(draft.likelihood || 3),
+                        impact: String(draft.impact_overall || 3),
+                        treatment_strategy: draft.recommended_treatment || 'mitigate'
+                    };
+                    if (payload.message_id) reqData.message_id = String(payload.message_id);
+                    var params = new URLSearchParams(reqData);
+                    fetch('{% url "ai_assistant:stage_risk" %}', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded',
+                            'X-CSRFToken': csrfToken
+                        },
+                        body: params.toString()
+                    })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        if (res.ok) {
+                            btn.className = 'btn btn-sm btn-success mb-2';
+                            btn.innerHTML = '<i class="bi bi-check2"></i> Staged';
+                            var link = document.createElement('a');
+                            link.href = res.risk_url;
+                            link.className = 'btn btn-sm btn-outline-dark ms-2 mb-2';
+                            link.textContent = 'View Risk ->';
+                            btn.parentNode.insertBefore(link, btn.nextSibling);
+                        } else {
+                            btn.disabled = false;
+                            btn.textContent = res.error || 'Failed to stage';
+                        }
+                    })
+                    .catch(function () {
                         btn.disabled = false;
-                        btn.textContent = res.error || 'Failed to stage';
-                    }
-                })
-                .catch(function () {
-                    btn.disabled = false;
-                    btn.textContent = 'Error staging risk';
+                        btn.textContent = 'Error staging risk';
+                    });
                 });
-            });
-            wrap.innerHTML = html;
-            var draftBar = document.createElement('div');
-            draftBar.appendChild(btn);
-            wrap.appendChild(draftBar);
+                wrap.innerHTML = html;
+                var draftBar = document.createElement('div');
+                draftBar.appendChild(btn);
+                wrap.appendChild(draftBar);
+            }
         } else {
             wrap.innerHTML = html;
         }
 
         if (payload.workspace_action) {
-            wrap.appendChild(buildWorkspaceActionCard(payload.workspace_action));
+            wrap.appendChild(buildWorkspaceActionCard(payload.workspace_action, payload.message_id, payload.executed_action));
         }
 
         if (payload.citations && payload.citations.length) {
@@ -544,7 +592,8 @@
                 history.push({role: 'user', content: clean});
                 history.push({role: 'assistant', content: res.data.reply || ''});
                 updateLiveContext(res.grc_context);
-                appendAssistantBubble(res.data);
+                var dataWithId = Object.assign({}, res.data, {message_id: res.message_id || null});
+                appendAssistantBubble(dataWithId);
             } else {
                 appendAssistantBubble({reply: res.error || 'AI service returned an error.', intent: 'error'});
             }
@@ -578,12 +627,56 @@
 
     if (clearBtn) {
         clearBtn.addEventListener('click', function () {
-            history = [];
-            while (chatBox.children.length > 1) {
-                chatBox.removeChild(chatBox.lastChild);
-            }
+            clearBtn.disabled = true;
+            fetch('{% url "ai_assistant:clear_chat" %}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-CSRFToken': csrfToken
+                },
+                body: ''
+            })
+            .finally(function () {
+                clearBtn.disabled = false;
+                history = [];
+                while (chatBox.children.length > 1) {
+                    chatBox.removeChild(chatBox.lastChild);
+                }
+            });
         });
     }
+
+    // Restore persisted conversation for the signed-in user + active organization
+    (function restoreSavedConversation() {
+        var el = document.getElementById('aiInitialMessages');
+        if (!el) return;
+        var items = [];
+        try {
+            items = JSON.parse(el.textContent || '[]');
+        } catch (e) {
+            items = [];
+        }
+        items.forEach(function (item) {
+            if (item.role === 'user') {
+                history.push({role: 'user', content: item.content || ''});
+                appendUserBubble(item.content || '');
+            } else if (item.role === 'assistant') {
+                history.push({role: 'assistant', content: item.content || ''});
+                var extras = item.payload || {};
+                appendAssistantBubble({
+                    message_id: item.id,
+                    reply: item.content || '',
+                    intent: item.intent || 'policy_query',
+                    citations: extras.citations || [],
+                    risk_score: extras.risk_score || null,
+                    risk_register_draft: extras.risk_register_draft || null,
+                    staged_risk: extras.staged_risk || null,
+                    workspace_action: extras.workspace_action || null,
+                    executed_action: extras.executed_action || null
+                });
+            }
+        });
+    })();
 
     document.querySelectorAll('.preset-prompt-btn').forEach(function (btn) {
         btn.addEventListener('click', function () {

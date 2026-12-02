@@ -367,15 +367,28 @@ def _format_live_grc_context(grc_context: Optional[Dict[str, Any]]) -> str:
     if not grc_context:
         return ""
     org_name = grc_context.get("organization_name") or "Global Workspace"
+    user_role = grc_context.get("user_role") or "Authenticated User"
+    restricted = set(grc_context.get("restricted_modules") or [])
     lines = [
         f"\n--- LIVE GRC NEXUS TENANT SNAPSHOT ({org_name}) ---",
+        f"- Signed-in Role Scope: {user_role}",
         f"- Active Assets: {grc_context.get('assets_count', 0)}",
-        f"- Vulnerability Findings: {grc_context.get('findings_open', 0)} open (Critical: {grc_context.get('findings_critical', 0)})",
+    ]
+    if "vulnerabilities" not in restricted and grc_context.get("findings_open") is not None:
+        lines.append(
+            f"- Vulnerability Findings: {grc_context.get('findings_open', 0)} open "
+            f"(Critical: {grc_context.get('findings_critical', 0)})"
+        )
+    lines.extend([
         f"- Active Risks: {grc_context.get('risks_active', 0)} (Appetite Breached: {grc_context.get('risks_breached', 0)})",
         f"- Implemented Controls: {grc_context.get('controls_implemented', 0)} / {grc_context.get('controls_total', 0)} (Effective: {grc_context.get('controls_effective', 0)})",
         f"- Compliance Assessments: {grc_context.get('assessments_count', 0)} (Avg Readiness: {grc_context.get('avg_readiness', 0)}%)",
         f"- Open Tickets: {grc_context.get('tickets_open', 0)} | Open Incidents: {grc_context.get('incidents_open', 0)}",
-    ]
+    ])
+    if restricted:
+        lines.append(
+            f"- Restricted Modules For This Role (do not disclose or fabricate): {', '.join(sorted(restricted))}"
+        )
     top_risks = grc_context.get("top_risks") or []
     if top_risks:
         lines.append("- Top Risks: " + "; ".join(top_risks[:3]))
@@ -385,6 +398,10 @@ def _format_live_grc_context(grc_context: Optional[Dict[str, Any]]) -> str:
     recent_tickets = grc_context.get("recent_tickets") or []
     if recent_tickets:
         lines.append("- Recent Open Tickets: " + "; ".join(recent_tickets[:5]))
+    if "vendors" not in restricted:
+        recent_vendors = grc_context.get("recent_vendors") or []
+        if recent_vendors:
+            lines.append("- Recent Vendors: " + "; ".join(recent_vendors[:5]))
     unread_notifs = grc_context.get("unread_notifications") or []
     if unread_notifs:
         lines.append(
@@ -542,22 +559,33 @@ class ISDAgent:
             f"### GRC Nexus Posture & AI Engine Status — {org_name}\n",
         ]
         if grc_context:
+            restricted = set(grc_context.get("restricted_modules") or [])
+            user_role = grc_context.get("user_role")
+            if user_role:
+                lines.append(f"Role scope: **{user_role}**\n")
             lines.extend([
                 "| Live GRC Register | Current Scope Metrics |",
                 "|:---|:---|",
                 f"| **Assets** | {grc_context.get('assets_count', 0)} active |",
-                f"| **Vulnerability Findings** | {grc_context.get('findings_open', 0)} open ({grc_context.get('findings_critical', 0)} Critical) |",
+            ])
+            if "vulnerabilities" not in restricted and grc_context.get("findings_open") is not None:
+                lines.append(
+                    f"| **Vulnerability Findings** | {grc_context.get('findings_open', 0)} open ({grc_context.get('findings_critical', 0)} Critical) |"
+                )
+            lines.extend([
                 f"| **Risk Register** | {grc_context.get('risks_active', 0)} open ({grc_context.get('risks_breached', 0)} appetite breached) |",
                 f"| **Controls** | {grc_context.get('controls_implemented', 0)}/{grc_context.get('controls_total', 0)} implemented ({grc_context.get('controls_effective', 0)} Effective) |",
                 f"| **Compliance Assessments** | {grc_context.get('assessments_count', 0)} active (Avg readiness: {grc_context.get('avg_readiness', 0)}%) |",
                 f"| **Operations** | {grc_context.get('tickets_open', 0)} open tickets · {grc_context.get('incidents_open', 0)} open incidents |\n",
             ])
-            for heading, items in [
+            sections = [
                 ("**Recent Active Assets:**", grc_context.get("recent_assets") or []),
                 ("**Top Open Risks:**", grc_context.get("top_risks") or []),
                 ("**Open Tickets:**", grc_context.get("recent_tickets") or []),
-                ("**Registered Vendors:**", grc_context.get("recent_vendors") or []),
-            ]:
+            ]
+            if "vendors" not in restricted:
+                sections.append(("**Registered Vendors:**", grc_context.get("recent_vendors") or []))
+            for heading, items in sections:
                 if items:
                     lines.append(heading)
                     for item in items:
@@ -658,6 +686,15 @@ class ISDAgent:
         else:
             entity_type = "risk"
             entity_label = "Risk"
+
+        allowed_actions = (grc_context or {}).get("allowed_actions")
+        if allowed_actions is not None and entity_type not in allowed_actions:
+            role_label = (grc_context or {}).get("user_role") or "your current role"
+            return (
+                f"Your current account role (**{role_label}**) does not have permission to create "
+                f"**{entity_label}** records in **{org_name}**.",
+                None,
+            )
 
         # Extract candidate name/title
         quoted = re.search(r'["\']([^"\']{2,140})["\']', norm)
