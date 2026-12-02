@@ -74,12 +74,14 @@ class DataExportView(HODOrSuperuserMixin, View):
 
         queryset = _scoped(definition, request.user)
         fmt = request.GET.get('format', 'xlsx').lower()
+        template = request.GET.get('template') == '1'
         if fmt == 'csv':
-            return export_csv(definition, queryset)
+            return export_csv(definition, queryset, include_rows=not template)
         if fmt == 'pdf':
             return self._pdf(request, definition, queryset)
-        template = request.GET.get('template') == '1'
-        return export_workbook(definition, queryset, include_rows=not template)
+        return export_workbook(
+            definition, queryset, include_rows=not template, user=request.user,
+        )
 
     @staticmethod
     def _pdf(request, entity, queryset):

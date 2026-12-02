@@ -4,11 +4,11 @@
 
 {% block content %}
 <p class="text-muted small">
-    Download a template for a register, fill it in Excel or any spreadsheet app, then upload it
-    back as <strong>.xlsx</strong> or <strong>.csv</strong>. Rows with an ID update that record;
-    rows with a blank ID are added. Blank cells leave the stored value unchanged, so a partial
-    sheet never wipes a record. Downloads contain only the rows you are allowed to see, and an
-    upload can only touch records in your department.
+    Download an <strong>Excel (.xlsx)</strong> workbook or template with live database-synced dropdown menus
+    and strict cell validation, or export/upload plain <strong>.csv</strong> files.
+    Rows with an ID update that record; rows with a blank ID are added. Blank cells leave the stored
+    value unchanged, and any updates you make to categories, departments, users, or choices in Django
+    appear automatically in the next Excel download.
 </p>
 
 {% if result %}
@@ -50,16 +50,16 @@
                             <i class="bi bi-file-earmark-excel"></i> Excel
                         </a>
                         <a class="btn btn-sm btn-outline-dark"
+                           href="{% url 'core:data_export' card.entity.key %}?template=1">
+                            <i class="bi bi-file-earmark-plus"></i> Excel Template
+                        </a>
+                        <a class="btn btn-sm btn-outline-dark"
                            href="{% url 'core:data_export' card.entity.key %}?format=csv">
                             <i class="bi bi-filetype-csv"></i> CSV
                         </a>
                         <a class="btn btn-sm btn-outline-dark"
-                           href="{% url 'core:data_export' card.entity.key %}?format=pdf">
-                            <i class="bi bi-file-earmark-pdf"></i> PDF
-                        </a>
-                        <a class="btn btn-sm btn-outline-dark"
-                           href="{% url 'core:data_export' card.entity.key %}?template=1">
-                            <i class="bi bi-file-earmark-plus"></i> Template
+                           href="{% url 'core:data_export' card.entity.key %}?format=csv&template=1">
+                            <i class="bi bi-file-earmark-text"></i> CSV Template
                         </a>
                     </div>
                     <form method="post" enctype="multipart/form-data" class="d-flex gap-2">

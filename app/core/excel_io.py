@@ -15,14 +15,15 @@ from io import BytesIO, StringIO
 
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
 from assets.models import Asset, AssetCategory
 from audits.models import Audit, AuditFinding
 from controls.models import Control
-from core.mixins import csv_safe, writable_queryset
-from core.models import Department, User
+from core.mixins import _active_org_for_user, csv_safe, scope_queryset, writable_queryset
+from core.models import Department, User, real_users
 from incidents.models import Incident
 from policies.models import Policy, PolicyCategory
 from risks.models import Risk, RiskCategory, RiskTreatment
@@ -52,10 +53,15 @@ def _text(value):
 
 
 def _int(value):
+    if isinstance(value, bool):
+        raise ValueError(f'"{value}" is not a whole number')
     try:
-        return int(float(str(value).strip()))
+        num = float(str(value).strip())
     except (TypeError, ValueError):
         raise ValueError(f'"{value}" is not a whole number')
+    if not num.is_integer():
+        raise ValueError(f'"{value}" is not a whole number')
+    return int(num)
 
 
 def _bool(value):
@@ -498,16 +504,99 @@ def _export_value(instance, attr):
     return csv_safe(value)
 
 
-def export_workbook(entity, queryset, include_rows=True):
-    """Return an .xlsx response of ``queryset`` that can be edited and re-uploaded.
+def _dynamic_relation_options(related_model, user=None):
+    """Fetch live database option values for a ForeignKey column, scoped to ``user``."""
+    is_auth = bool(user is not None and getattr(user, 'is_authenticated', False))
+    org = _active_org_for_user(user) if is_auth else None
 
-    ``include_rows=False`` produces the blank template (headers + guide only).
+    if related_model is Department:
+        qs = Department.objects.all()
+        if is_auth:
+            if getattr(user, 'is_superadmin', False):
+                if org is not None:
+                    qs = qs.filter(organization=org)
+            elif org is not None:
+                qs = qs.filter(organization=org)
+            elif getattr(user, 'department_id', None):
+                qs = qs.filter(pk=user.department_id)
+            else:
+                qs = qs.none()
+        return list(qs.order_by('name').values_list('name', flat=True))
+
+    if related_model is User:
+        qs = real_users().filter(is_active=True)
+        if is_auth and not getattr(user, 'is_superadmin', False):
+            if org is not None:
+                qs = qs.filter(
+                    Q(department__organization=org) | Q(organization_memberships__organization=org)
+                ).distinct()
+            elif getattr(user, 'department_id', None):
+                qs = qs.filter(department_id=user.department_id)
+            else:
+                qs = qs.none()
+        return list(qs.order_by('username').values_list('username', flat=True))
+
+    if related_model in (RiskCategory, AssetCategory, PolicyCategory):
+        return list(related_model.objects.order_by('name').values_list('name', flat=True))
+
+    if related_model is Vulnerability:
+        qs = Vulnerability.objects.order_by('-cve_id', 'title')[:1000]
+        return [v.cve_id or v.title for v in qs if (v.cve_id or v.title)]
+
+    qs = scope_queryset(related_model.objects.all(), user) if is_auth else related_model.objects.all()
+    if related_model is Vendor:
+        return list(qs.order_by('name').values_list('name', flat=True))
+    if related_model is Policy:
+        return [p.code or p.title for p in qs.order_by('code', 'title') if (p.code or p.title)]
+    if related_model is Control:
+        return [c.code or c.name for c in qs.order_by('code', 'name') if (c.code or c.name)]
+    if related_model is Audit:
+        return list(qs.order_by('name').values_list('name', flat=True))
+    if related_model is Risk:
+        return list(qs.order_by('title').values_list('title', flat=True))
+    if related_model is Asset:
+        return [a.asset_id or a.name for a in qs.order_by('asset_id', 'name') if (a.asset_id or a.name)]
+    return []
+
+
+def _column_options(entity, column, user=None):
+    """Return allowed dropdown values for ``column`` from model choices, booleans, or live DB."""
+    try:
+        field = entity.model._meta.get_field(column.attr)
+    except Exception:
+        return []
+
+    raw_opts = []
+    if getattr(field, 'choices', None):
+        raw_opts = [value for value, _label in field.choices]
+    elif field.get_internal_type() == 'BooleanField':
+        raw_opts = ['Yes', 'No']
+    elif field.is_relation and field.related_model is not None:
+        raw_opts = _dynamic_relation_options(field.related_model, user=user)
+
+    seen = set()
+    opts = []
+    for item in raw_opts:
+        if item in (None, ''):
+            continue
+        key = str(item)
+        if key not in seen:
+            seen.add(key)
+            opts.append(item)
+    return opts
+
+
+def export_workbook(entity, queryset, include_rows=True, user=None):
+    """Return an .xlsx response of ``queryset`` with strict live DB & choice dropdowns.
+
+    ``include_rows=False`` produces the blank template (headers + dropdowns + guide).
     """
     from django.http import HttpResponse
     from django.utils import timezone
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.datavalidation import DataValidation
 
     workbook = Workbook()
     sheet = workbook.active
@@ -520,17 +609,62 @@ def export_workbook(entity, queryset, include_rows=True):
         cell.fill = PatternFill('solid', start_color='0B1220', end_color='0B1220')
         cell.alignment = Alignment(vertical='center')
 
+    row_count = 0
     if include_rows:
         for instance in queryset:
             sheet.append(
                 [instance.pk]
                 + [_export_value(instance, column.attr) for column in entity.columns]
             )
+            row_count += 1
 
     for index, header in enumerate(headers, start=1):
         width = max(len(str(header)) + 2, 14)
         sheet.column_dimensions[get_column_letter(index)].width = min(width, 40)
     sheet.freeze_panes = 'A2'
+
+    options_sheet = workbook.create_sheet('_Options')
+    options_sheet.sheet_state = 'hidden'
+    max_validation_row = max(row_count + 500, 1000)
+
+    opt_col_idx = 0
+    allowed_guide_lines = []
+    for data_col_idx, column in enumerate(entity.columns, start=2):
+        opts = _column_options(entity, column, user=user)
+        if column.hint:
+            allowed_guide_lines.append(f'  {column.header}: {column.hint}')
+        if not opts:
+            continue
+
+        opt_col_idx += 1
+        opt_col_letter = get_column_letter(opt_col_idx)
+        options_sheet.cell(row=1, column=opt_col_idx, value=column.header)
+        for row_offset, val in enumerate(opts, start=2):
+            cell_val = val if isinstance(val, (int, float)) else csv_safe(val)
+            options_sheet.cell(row=row_offset, column=opt_col_idx, value=cell_val)
+        last_opt_row = len(opts) + 1
+
+        data_col_letter = get_column_letter(data_col_idx)
+        dv = DataValidation(
+            type='list',
+            formula1=f"=_Options!${opt_col_letter}$2:${opt_col_letter}${last_opt_row}",
+            allow_blank=True,
+            showDropDown=False,
+            errorStyle='stop',
+            showErrorMessage=True,
+            showInputMessage=True,
+            errorTitle='Invalid Selection',
+            error=f'Select a valid value for "{column.header}" from the dropdown list.',
+            promptTitle=column.header[:32],
+            prompt='Choose an allowed value from the dropdown.',
+        )
+        sheet.add_data_validation(dv)
+        dv.add(f'{data_col_letter}2:{data_col_letter}{max_validation_row}')
+
+        preview_vals = ', '.join(str(v) for v in opts[:25])
+        if len(opts) > 25:
+            preview_vals += f', ... ({len(opts)} total)'
+        allowed_guide_lines.append(f'  {column.header}: {preview_vals}')
 
     guide = workbook.create_sheet('How to use')
     lines = [
@@ -540,19 +674,12 @@ def export_workbook(entity, queryset, include_rows=True):
         '',
         'Rows with an ID update that record. Leave the ID blank to create a new one.',
         'Blank cells leave the existing value unchanged.',
+        'Use the in-cell Excel dropdowns (strictly enforced from live Django choices and database values).',
         'Save as .xlsx or .csv and upload the file from the Import / Export page.',
         '',
         'Allowed values:',
+        *allowed_guide_lines,
     ]
-    field_names = {field.name for field in entity.model._meta.fields}
-    for column in entity.columns:
-        if column.hint:
-            lines.append(f'  {column.header}: {column.hint}')
-        if column.attr in field_names:
-            field = entity.model._meta.get_field(column.attr)
-            if getattr(field, 'choices', None):
-                values = ', '.join(str(value) for value, _label in field.choices)
-                lines.append(f'  {column.header}: {values}')
     for offset, line in enumerate(lines, start=1):
         guide.cell(row=offset, column=1, value=line)
     guide.column_dimensions['A'].width = 110
@@ -572,23 +699,25 @@ def export_workbook(entity, queryset, include_rows=True):
     return response
 
 
-def export_csv(entity, queryset):
-    """Return the same columns as a .csv download that can be re-uploaded."""
+def export_csv(entity, queryset, include_rows=True):
+    """Return the same columns as a .csv download (or header-only template) that can be re-uploaded."""
     from django.http import HttpResponse
     from django.utils import timezone
 
+    suffix = '' if include_rows else '_template'
     response = HttpResponse(content_type='text/csv; charset=utf-8')
     response['Content-Disposition'] = (
-        f'attachment; filename="{entity.key}_{timezone.localdate():%Y%m%d}.csv"'
+        f'attachment; filename="{entity.key}{suffix}_{timezone.localdate():%Y%m%d}.csv"'
     )
     response.write('\ufeff')  # Excel needs the BOM to read UTF-8 CSV
     writer = csv.writer(response)
     writer.writerow([ID_HEADER] + [column.header for column in entity.columns])
-    for instance in queryset:
-        writer.writerow(
-            [instance.pk]
-            + [_export_value(instance, column.attr) for column in entity.columns]
-        )
+    if include_rows:
+        for instance in queryset:
+            writer.writerow(
+                [instance.pk]
+                + [_export_value(instance, column.attr) for column in entity.columns]
+            )
     return response
 
 

@@ -353,3 +353,94 @@ class DataExchangeTests(TestCase):
         self.assertEqual(result['created'], 0)
         self.assertTrue(result['errors'])
         self.assertFalse(Finding.objects.exists())
+
+    def test_data_exchange_ui_shows_only_excel_and_csv_options_and_csv_template_works(self):
+        self.client.force_login(self.user)
+        page = self.client.get(reverse('core:data_exchange'))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, '?format=pdf')
+        self.assertContains(page, '?format=csv&template=1')
+        self.assertContains(page, '?template=1')
+
+        csv_tpl = self.client.get(reverse('core:data_export', args=['risks']) + '?format=csv&template=1')
+        self.assertEqual(csv_tpl.status_code, 200)
+        lines = csv_tpl.content.decode('utf-8-sig').strip().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('ID,Title', lines[0])
+
+    def test_all_entity_excel_templates_include_strict_dropdowns_and_sync_with_live_db(self):
+        from core.excel_io import ENTITIES
+        from vendors.models import Vendor
+
+        AssetCategory.objects.create(name='Container')
+        Vendor.objects.create(name='Initial Vendor', owner_dept=self.dept)
+        self.client.force_login(self.user)
+
+        def _options_for_column(book, col_letter):
+            data_sheet = book['Data']
+            opt_sheet = book['_Options']
+            matched = None
+            for dv in data_sheet.data_validations.dataValidation:
+                if f'{col_letter}2' in dv.sqref:
+                    matched = dv
+                    break
+            self.assertIsNotNone(matched, f'No DataValidation attached to column {col_letter}')
+            self.assertEqual(matched.type, 'list')
+            self.assertEqual(matched.errorStyle, 'stop')
+            self.assertFalse(bool(matched.showDropDown))
+            # Parse =_Options!$C$2:$C$N
+            ref_range = matched.formula1.split('!', 1)[1].replace('$', '')
+            opt_col = ref_range.split(':')[0][0]
+            start_row = int(ref_range.split(':')[0][1:])
+            end_row = int(ref_range.split(':')[1][1:])
+            return [opt_sheet[f'{opt_col}{r}'].value for r in range(start_row, end_row + 1)]
+
+        # 1. Verify EVERY entity template builds clean _Options + DataValidation rules
+        for key in ENTITIES:
+            resp = self.client.get(reverse('core:data_export', args=[key]) + '?template=1')
+            self.assertEqual(resp.status_code, 200, msg=f'Entity {key} template failed')
+            wb = load_workbook(BytesIO(resp.content))
+            self.assertIn('_Options', wb.sheetnames, msg=f'Entity {key} missing _Options sheet')
+            self.assertEqual(wb['_Options'].sheet_state, 'hidden')
+            self.assertGreater(len(wb['Data'].data_validations.dataValidation), 0, msg=f'Entity {key} missing DataValidation')
+
+        # 2. Verify exact numeric & choice dropdowns on Risks (1-5), Assets (1-4 & 1-3), Vendors (1-3 & Yes/No)
+        risk_wb = load_workbook(BytesIO(self.client.get(reverse('core:data_export', args=['risks']) + '?template=1').content))
+        risk_headers = [c.value for c in risk_wb['Data'][1]]
+        from openpyxl.utils import get_column_letter
+        self.assertEqual(_options_for_column(risk_wb, get_column_letter(risk_headers.index('Likelihood (1-5)') + 1)), [1, 2, 3, 4, 5])
+        self.assertEqual(_options_for_column(risk_wb, get_column_letter(risk_headers.index('Impact (1-5)') + 1)), [1, 2, 3, 4, 5])
+        cat_col = get_column_letter(risk_headers.index('Category') + 1)
+        self.assertEqual(_options_for_column(risk_wb, cat_col), ['Cyber'])
+
+        asset_wb = load_workbook(BytesIO(self.client.get(reverse('core:data_export', args=['assets']) + '?template=1').content))
+        asset_headers = [c.value for c in asset_wb['Data'][1]]
+        self.assertEqual(_options_for_column(asset_wb, get_column_letter(asset_headers.index('Criticality (1-4)') + 1)), [1, 2, 3, 4])
+        self.assertEqual(_options_for_column(asset_wb, get_column_letter(asset_headers.index('Confidentiality (1-3)') + 1)), [1, 2, 3])
+        self.assertEqual(_options_for_column(asset_wb, get_column_letter(asset_headers.index('Is Active') + 1)), ['Yes', 'No'])
+
+        vendor_wb = load_workbook(BytesIO(self.client.get(reverse('core:data_export', args=['vendors']) + '?template=1').content))
+        vendor_headers = [c.value for c in vendor_wb['Data'][1]]
+        self.assertEqual(_options_for_column(vendor_wb, get_column_letter(vendor_headers.index('Tier (1-3)') + 1)), [1, 2, 3])
+        self.assertEqual(_options_for_column(vendor_wb, get_column_letter(vendor_headers.index('Data Sensitivity (0-4)') + 1)), [0, 1, 2, 3, 4])
+
+        # 3. Dynamic DB sync check: adding new DB options updates the downloaded Excel dropdowns automatically
+        RiskCategory.objects.create(name='AI Governance')
+        Vendor.objects.create(name='Cloudflare', owner_dept=self.dept)
+        risk_wb2 = load_workbook(BytesIO(self.client.get(reverse('core:data_export', args=['risks'])).content))
+        self.assertEqual(_options_for_column(risk_wb2, cat_col), ['AI Governance', 'Cyber'])
+        asset_wb2 = load_workbook(BytesIO(self.client.get(reverse('core:data_export', args=['assets']) + '?template=1').content))
+        vendor_col = get_column_letter(asset_headers.index('Vendor') + 1)
+        self.assertEqual(_options_for_column(asset_wb2, vendor_col), ['Cloudflare', 'Initial Vendor'])
+
+    def test_upload_strictly_rejects_out_of_range_and_fractional_dropdown_values(self):
+        bad_rows = [
+            ['', 'Out of range likelihood', 'Cyber', 'IT', 6, 3],
+            ['', 'Fractional impact', 'Cyber', 'IT', 3, 2.5],
+        ]
+        response = self.post_rows(bad_rows)
+        result = response.context['result']
+        self.assertEqual(result['created'], 0)
+        self.assertEqual(len(result['errors']), 2)
+        self.assertFalse(Risk.objects.filter(title='Out of range likelihood').exists())
+        self.assertFalse(Risk.objects.filter(title='Fractional impact').exists())
