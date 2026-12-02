@@ -4,35 +4,33 @@ Thank you to everyone who has contributed to **GRC Nexus**.
 
 ## Lead Developer
 
-**Sujal Adhikari**
+- **Sujal Adhikari**
 - GitHub: [@SujalAdhikari-Hacker](https://github.com/SujalAdhikari-Hacker)
-- Email: sujaladhikari149@gmail.com
 - Role: Founder, Architect, Lead Developer
 - Contributions:
-  - Full-stack development (Django backend, templates, HTMX, Chart.js)
-  - Data model design (13 apps, 30+ models, 501 automated tests)
-  - Cascade engine and correlation engine
-  - Department-scoped RBAC, object-level permissions (django-guardian) and audit trail
-  - Executive PDF report generator with embedded charts
-  - Threat intelligence integration (MITRE ATT&CK, NVD, CISA KEV, EPSS)
+  - Full-stack architecture (Django 5.2 backend, Bootstrap/HTMX UI, Chart.js, WeasyPrint, FastAPI Hybrid-RAG AI Co-Pilot)
+  - Data model & security engineering (14 Django apps, PostgreSQL `FORCE ROW LEVEL SECURITY`, 613 automated tests)
+  - Multi-scanner ingestion, cascade correlation, and multiplicative residual risk engine
+  - 5-tier multi-tenant RBAC, isolated Organization Django Base (`/org-admin/db/`), object-level permissions (`django-guardian`), and forensic audit trail
+  - Executive PDF report packs with embedded charts and threat intelligence feeds (MITRE ATT&CK, NVD, CISA KEV, EPSS)
   - GRC Nexus brand identity and design system
 
 ## Contributing
 
-This project is currently **under academic assessment** and does not accept external contributions.
+Contributions, bug reports, and pull requests are welcome!
 
-Once the assessment period concludes and the project moves to open-source, contribution guidelines will be published here.
-
-## How to contribute (post-assessment)
+## How to contribute
 
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/your-feature`)
-3. Commit your changes (`git commit -m 'Add some feature'`)
-4. Push to the branch (`git push origin feature/your-feature`)
-5. Open a Pull Request
+3. Add or update automated tests (`python manage.py test --noinput`)
+4. Verify repository hygiene (`python scripts/scan_secrets.py`)
+5. Commit your changes (`git commit -m 'Add some feature'`)
+6. Push to the branch (`git push origin feature/your-feature`)
+7. Open a Pull Request
 
-All contributions will be reviewed for:
+All contributions are reviewed for:
 - Code quality and consistency
+- Security & tenant-isolation adherence (`core/mixins.py` + PostgreSQL RLS)
 - Test coverage
 - Documentation updates
-- Adherence to the existing architecture

@@ -6,6 +6,21 @@ All notable changes to GRC Nexus are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Organization Admin Role (`ORG_ADMIN`) & Isolated Organization Django Base (`app/core/tenant_admin.py`, `/org-admin/db/`, `/platform/org-admins/new/`):**
+  - Added `ROLE_ORG_ADMIN` (5-tier RBAC) so Superadmins can provision per-organization administrators who manage their company's users, departments, roles, and Django Base (`/org-admin/db/`) without ever accessing global `/admin/` or other companies.
+- **Organization-Scoped Vendors & Categories (`vendors.Vendor`, `assets.AssetCategory`, `risks.RiskCategory`, `policies.PolicyCategory`):**
+  - Added per-organization scoping and PostgreSQL RLS policies to Vendor and Category catalogs so each tenant maintains independent vendor/category lists across UI forms, Django Base, and Data Exchange imports/exports.
+- **Persistent Per-User AI Co-Pilot Chat & Role-Scoped AI Actions (`app/ai_assistant/models.py` `AIChatMessage`, `/ai/clear-chat/`, `/ai/execute-action/`):**
+  - Persisted AI chat history per user and active organization with PostgreSQL RLS isolation, added live unread tenant notification context (`Notification`), enforced role-based read/mutation guards on AI context and 1-click workspace actions, and updated local Ollama default to `qwen2.5:7b`.
+- **Live Database-Validated Excel Dropdowns (`app/core/excel_io.py`, `/data-exchange/`):**
+  - Embedded hidden validation sheets and strict Excel dropdown menus synced live with active-organization users, departments, categories, and model choices, alongside clearer blank-ID row creation feedback.
+
+### Security & Fixes
+
+- **Strict Multi-Organization Isolation Hardening:** Enforced tenant boundaries across RBAC, notifications, pending action queues, tickets, email digests/settings, forms, admin views, and sequential reference ID generation under RLS (`613` automated tests passing).
+
 ## [4.1.0] - 2026-12-01
 
 Feature & security release introducing the **Dockerized Hybrid-RAG AI Co-Pilot**, **Multi-Scanner Ingestion with Auto-GRC Correlation** (`Nmap`, `OpenVAS`, `Nessus`, `OWASP ZAP`), **Universal 2FA Opt-In & Removal with Offline QR Setup**, and an **E2E Integration / Functional / OWASP 2025 Security Test Suite** (`602` tests passing).

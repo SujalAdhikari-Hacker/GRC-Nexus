@@ -14,7 +14,7 @@
 [![Docker](https://img.shields.io/badge/docker--compose-db%20%7C%20ai%20%7C%20web-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![AI Engine](https://img.shields.io/badge/AI%20Co--Pilot-Hybrid%20RAG%20(1043%20chunks)-7C3AED)](ai_engine/)
 [![Release](https://img.shields.io/badge/release-v4.1.0-00A8E8)](https://github.com/SujalAdhikari-Hacker/GRC-Nexus/releases/tag/v4.1.0)
-[![Tests](https://img.shields.io/badge/tests-602%20passing-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-613%20passing-brightgreen)](#testing)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 <br>
@@ -34,7 +34,7 @@
 | Pillar | What It Solves | Implementation |
 |---|---|---|
 | **True Multi-Tenancy & PostgreSQL RLS** | Hard data separation across client organizations without relying solely on UI filters. | `Organization`, `OrganizationMember`, Python queryset scoping, and PostgreSQL `FORCE ROW LEVEL SECURITY` (`grc_can_access_org(bigint)`). |
-| **Two-Layer Workspace & 4-Tier RBAC** | Eliminates module clutter at login and enforces strict separation of duties between auditors and clients. | `SUPERADMIN` (`/platform/`), `LEAD_AUDITOR` & `AUDIT_ASSISTANT` (`/portfolio/` -> Client Workspace), single-org-locked `COMPLIANCE_OFFICER` (`/`). |
+| **Two-Layer Workspace & 5-Tier RBAC** | Eliminates module clutter at login and enforces strict separation of duties between auditors, org admins, and compliance officers. | `SUPERADMIN` (`/platform/`), `LEAD_AUDITOR` & `AUDIT_ASSISTANT` (`/portfolio/` -> Client Workspace), single-org `ORG_ADMIN` (`/org-admin/db/`), and `COMPLIANCE_OFFICER` (`/`). |
 | **Multi-Scanner Auto-Correlation** | Eliminates manual spreadsheet triage of vulnerability scan exports. | Upload `Nmap`, `OpenVAS`, `Nessus`, or `OWASP ZAP` outputs (`/vulnerabilities/import/`) to auto-sync **Assets, Findings, Derived Risks, Compliance Items, and Tickets**. |
 | **Defence-in-Depth Residual Risk Maths** | Prevents weak/untested controls from driving inherent risk scores artificially to zero. | Multiplicative reduction (`residual = inherent × Π(1 - reduction_i)`) weighted by control type and evidence-gated effectiveness testing. |
 | **Dockerized Hybrid-RAG AI Co-Pilot** | Instant regulatory & risk guidance without leaking tenant data or requiring external API keys to run. | Dedicated `ai` container (`FastAPI` `:8001`, `1043` chunks across 9 compliance/AI frameworks, cross-encoder reranker, deterministic CIA × Likelihood calculator, 1-click Risk Register staging). |
@@ -114,10 +114,11 @@ GRC-Nexus/
 ## Platform Capabilities
 
 ### 1. Multi-Tenancy, RBAC & Two-Stage Audit Workflow
-- **Four-Tier Role Model:**
-  - `SUPERADMIN`: Global Platform Administration (`/platform/`), Lead Auditor provisioning/suspension, system health/update management (`/system/updates/`), and forensic audit trail (`/history/`).
+- **Five-Tier Role Model:**
+  - `SUPERADMIN`: Global Platform Administration (`/platform/`), Lead Auditor and Organization Admin provisioning/suspension, system health/update management (`/system/updates/`), global Django Admin (`/admin/`), and forensic audit trail (`/history/`).
   - `LEAD_AUDITOR`: Multi-company portfolio (`/portfolio/`), client onboarding (`/organizations/new/`), framework assignment, team member invitations (`/organizations/<pk>/members/`), and **final sign-off** across audits, evidence, findings, and policies.
   - `AUDIT_ASSISTANT`: Scoped strictly to assigned client organizations; conducts preliminary evidence verification, comments on threads (`ReviewComment`), and submits work for Lead Auditor sign-off.
+  - `ORG_ADMIN`: Locked to a single organization; manages organization users, departments, roles, and the **isolated Organization Django Base (`/org-admin/db/`)** for org-specific **Vendors** and **Categories** (`AssetCategory`, `RiskCategory`, `PolicyCategory`), with zero access to `/admin/` or other companies.
   - `COMPLIANCE_OFFICER`: Locked to one organization, lands directly in the Client Compliance Portal (`/`), uploads evidence, submits policies, marks items `ready_for_review`, and remediates assigned findings.
 - **Two-Layer Workspace Gate (`WorkspaceGateMiddleware`):** Prevents cross-client contamination by forcing multi-org users through the Organization Hub before unlocking client GRC modules, with a topbar quick-switcher and `← All Organizations` exit action.
 
@@ -141,7 +142,7 @@ GRC-Nexus/
   ```
 
   Control-type weights: **Preventive `1.0` · Corrective `0.8` · Detective `0.7`**. Completing a `RiskTreatment` promotes its controls onto the risk; closing an appetite-breaching risk requires named approver authorization.
-- **Vendor Register & NIS2 Assurance (`0–100`):** Evaluates certifications (`25`), contract clauses (`30`, zeroed if expired), assessment recency (`20`), data exposure (`15`), and jurisdiction (`10`), alongside 5-dimension (`0–20` each) `VendorAssessment` scoring.
+- **Vendor Register & NIS2 Assurance (`0–100`):** Per-organization isolated `Vendor` & category registries evaluating certifications (`25`), contract clauses (`30`, zeroed if expired), assessment recency (`20`), data exposure (`15`), and jurisdiction (`10`), alongside 5-dimension (`0–20` each) `VendorAssessment` scoring.
 - **Policy Lifecycle & Per-Version Attestations:** 1-click workflow (`Submit -> Approve -> Request Changes -> Retire -> Reopen`) that invalidates stale acknowledgements whenever a policy version bumps.
 
 ### 4. Compliance, SoA, Audits & Security Incidents
@@ -152,11 +153,11 @@ GRC-Nexus/
 ### 5. Dockerized Hybrid-RAG AI Co-Pilot (`/ai/`)
 - **Runs Alongside Web & DB:** Launched automatically in `docker-compose.yml` (`ai` container on port `8001` internal, persisted via `ai_data`).
 - **Pre-Indexed Framework Knowledge Base (`1043` Chunks):** Covers **ISO/IEC 27001, ISO/IEC 42001, NIST CSF 2.0, CIS Controls v8, SOC 2, CMMC 2.0, COBIT 2019, NRB Cyber Resilience Guidelines 2023, and NRB AI Guidelines**.
-- **Tenant-Safe Live Context & Offline Operation:** Queries only the user's active organization (`context_builder.py`), supports deterministic **CIA × Likelihood** scoring + **1-click Risk Register staging**, restricts KB re-indexing to Superadmins, works **100% offline** via its grounded RAG synthesizer + pre-cached local ML models, and optionally upgrades generation via `OPENAI_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, or `OLLAMA_BASE_URL`.
+- **Tenant-Safe Live Context, Persistent Chat & Offline Operation:** Persists per-user, per-organization chat history (`AIChatMessage` protected by PostgreSQL RLS), feeds unread tenant notifications and live posture into role-scoped prompts (`context_builder.py`), supports deterministic **CIA × Likelihood** scoring + **role-gated 1-click workspace actions & Risk Register staging**, restricts KB re-indexing to Superadmins, works **100% offline** via its grounded RAG synthesizer + pre-cached local ML models, and optionally upgrades generation via Ollama (`qwen2.5:7b`), `OPENAI_API_KEY`, `GROQ_API_KEY`, or `GEMINI_API_KEY`.
 
 ### 6. Platform Operations & Reporting
 - **Executive, Audit & Monthly Board PDFs:** Watermarked WeasyPrint PDF packs (`send_board_report`, plus per-audit and register Excel/CSV/PDF exports with CSV-formula injection neutralization).
-- **Round-Trip Data Exchange (`/data-exchange/`):** Export templates or filtered registers to `.xlsx`/`.csv`, edit offline, and re-import row-by-row with validation feedback.
+- **Round-Trip Data Exchange (`/data-exchange/`):** Export Excel (`.xlsx`) templates with live database-synced dropdown menus and cell validation or `.csv` files, edit offline (ID to update, blank ID to add), and re-import row-by-row with validation feedback.
 - **Command Palette (`Ctrl/⌘ + K`), Saved Views, Bulk Actions, Announcements & Notifications:** Full keyboard search (`RSK-XXXX`, `AST-XXXX`, `INC-YYYY-NNNN`, `AuditFinding`, CVEs, Threat Actors), UI-encrypted SMTP configuration, and `Daily`/`Weekly` email digests.
 
 ---
@@ -196,7 +197,7 @@ The first build pre-caches the local ML models in `ai_engine`, starts PostgreSQL
 
 ```bash
 docker compose exec web python manage.py seed_demo
-docker compose exec web python manage.py seed_multitenant        # Multi-tenant orgs + 4-tier RBAC demo accounts
+docker compose exec web python manage.py seed_multitenant        # Multi-tenant orgs + 5-tier RBAC demo accounts
 docker compose exec web python manage.py seed_nrb_frameworks     # Optional: NRB + Nepal digital/electronic acts
 docker compose exec web python manage.py sync_attack_data --seed-baseline   # Optional: offline MITRE ATT&CK baseline
 docker compose exec web python manage.py createsuperuser
@@ -210,6 +211,7 @@ docker compose exec web python manage.py createsuperuser
 | AI Co-Pilot Workspace | <http://localhost:8000/ai/> |
 | Multi-Scanner Import | <http://localhost:8000/vulnerabilities/import/> |
 | 2FA Enrollment | <http://localhost:8000/mfa/setup/> |
+| Organization Django Base (Org Admin / Superadmin) | <http://localhost:8000/org-admin/db/> |
 | Django Admin (Superuser only) | <http://localhost:8000/admin/> |
 
 > Set `DEMO_PASSWORD` in `.env` before running `seed_demo`, or use the one-time password printed at completion. Seeded users must rotate passwords at first login.
@@ -273,19 +275,19 @@ GRC Nexus applies defense-in-depth across database, transport, authentication, a
 docker compose exec web python manage.py check
 docker compose exec web python manage.py makemigrations --check --dry-run
 docker compose exec web python manage.py test --noinput
-# Ran 602 tests - OK
+# Ran 613 tests - OK
 
 python scripts/scan_secrets.py
 # No high-confidence secrets found in git-tracked files.
 ```
 
-The `602`-test suite covers:
-- Multi-tenant RLS isolation, 4-tier RBAC boundaries, and two-layer workspace routing (`core/test_updates_and_workspace.py`, `core/test_rls*`)
+The `613`-test suite covers:
+- Multi-tenant RLS isolation, 5-tier RBAC boundaries, isolated `/org-admin/db/` catalogs, and two-layer workspace routing (`core/test_updates_and_workspace.py`, `core/test_multitenancy.py`, `core/test_rls*`)
 - OWASP 2025 security controls, CSP/headers, SSRF/CSRF/XSS, input validation, upload magic-bytes, and HMAC webhooks (`core/test_security.py`, `core/test_e2e_security_qa.py`)
 - Universal 2FA enrollment, recovery backup codes, and self/admin removal (`core/test_mfa.py`)
 - Multi-scanner ingestion (`Nmap`, `OpenVAS`, `Nessus`, `OWASP ZAP`) and cross-module GRC auto-correlation (`vulnerabilities/test_scan_ingestion.py`)
-- AI Co-Pilot tenant isolation, deterministic risk quantification, Risk Register staging, and RBAC (`ai_assistant/tests.py`)
-- Multiplicative risk scoring, evidence versioning, incident GDPR/NIS2 SLAs, SoA coverage, and email escalations.
+- AI Co-Pilot tenant & per-user chat persistence, notification context, deterministic risk quantification, role-scoped workspace actions, and RBAC (`ai_assistant/tests.py`)
+- Multiplicative risk scoring, evidence versioning, incident GDPR/NIS2 SLAs, SoA coverage, Excel dropdown validation, and email escalations.
 
 ---
 
@@ -301,11 +303,16 @@ GRC Nexus follows [Semantic Versioning](https://semver.org/):
 
 ## Roadmap
 
+### Post-`v4.1.0` Improvements (`main`)
+- [x] **5-Tier RBAC (`ORG_ADMIN`) & Isolated Organization Django Base (`/org-admin/db/`):** Superadmin-provisioned per-company administrators with strict org-scoped `Vendor`, `AssetCategory`, `RiskCategory`, and `PolicyCategory` catalogs
+- [x] **Persistent Per-User AI Chat & Role-Scoped Actions:** RLS-protected `AIChatMessage` history, unread tenant notification triage in AI context, Ollama `qwen2.5:7b` support, and role-enforced workspace mutations
+- [x] **Live Database-Synced Excel Dropdowns (`/data-exchange/`):** Workbook-level dropdown validation for tenant users, departments, categories, and choices
+
 ### Shipped in `v4.1.0`
 - [x] **Dockerized Hybrid-RAG AI Co-Pilot (`/ai/`):** Dedicated `ai` container (`1043` chunks across 9 frameworks), tenant-scoped GRC context, CIA × Likelihood calculator, and 1-click Risk Register staging
-- [x] **Multi-Scanner Auto-Correlation (`/vulnerabilities/import/`):** Automated `Nmap`, `OpenVAS`, `Nessus`, and `OWASP ZAP` correlation into Assets, Findings, Risks, Compliance, and Tickets
+- [x] **Multi-Scanner Ingestion & Auto-GRC Correlation (`/vulnerabilities/import/`):** Automated `Nmap`, `OpenVAS`, `Nessus`, and `OWASP ZAP` correlation into Assets, Findings, Risks, Compliance, and Tickets
 - [x] **Universal 2FA Opt-In & Removal (`/mfa/setup/`):** Pure-Python offline SVG QR enrollment, backup codes, and self/admin 2FA removal across all roles
-- [x] **E2E Integration, Functional & OWASP 2025 Test Suite (`602` passing)** + sensitive cache header middleware hardening
+- [x] **E2E Integration, Functional & OWASP 2025 Test Suite (`613` passing on `main`)** + sensitive cache header middleware hardening
 
 ### Shipped in `v3.3.0` – `v4.0.0`
 - [x] Multi-tenant B2B architecture (`Organization`, 4-tier RBAC, PostgreSQL `FORCE RLS`, two-layer workspace gate, forensic `/history/`, GitHub Releases updater)

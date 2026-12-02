@@ -111,17 +111,15 @@ logs the full exception with a request id, and `X-Request-ID` is returned to the
 client. `SensitiveDataFilter` redacts passwords, tokens, cookies, API keys and
 `Authorization` headers before log records reach the console handler.
 
-## 6. Database row-level security
+## 6. Database row-level security & Admin boundaries
 
-All department-owned business tables use `FORCE ROW LEVEL SECURITY` with a
-`grc_dept_isolation` policy. `RLSMiddleware` sets `app.bypass_rls=off`,
-`app.department_id` and `app.user_id` for every ordinary request, including
-anonymous requests. The connection starts with bypass on for migrations and
-management commands. Re-apply policies after a schema change with:
+All multi-tenant business tables (`Organization`-owned records including assets, vendors, categories, policies, risks, controls, findings, audits, tickets, incidents, KRIs, notifications, and `AIChatMessage`) enforce `FORCE ROW LEVEL SECURITY` via `grc_can_access_org(bigint)` and/or `grc_dept_isolation` policies. `RLSMiddleware` sets `app.bypass_rls=off`, `app.organization_id`, `app.department_id`, and `app.user_id` for every ordinary HTTP request, including anonymous requests. The connection starts with bypass on only for migrations and privileged management commands. Re-apply policies after a schema change with:
 
 ```bash
 docker compose exec web python manage.py enable_rls
 ```
+
+Global Django Admin (`/admin/`) is restricted strictly to active Superusers (`is_staff=True` and `is_superuser=True`). Organization Administrators (`ORG_ADMIN`, `is_staff=False`) manage only their active tenant's catalogs and records through the isolated Organization Django Base (`/org-admin/db/`).
 
 ## 7. Dependency and release checks
 
