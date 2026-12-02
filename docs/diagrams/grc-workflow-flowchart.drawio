@@ -1,0 +1,159 @@
+<mxfile host="app.diagrams.net" agent="GRC-Nexus-Generator/4.1.0">
+  <diagram id="grc-flowchart-v41" name="System &amp; Workflow Flowchart (v4.1.0)">
+    <mxGraphModel dx="1800" dy="1100" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1800" pageHeight="1140" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title_banner" value="&lt;b&gt;GRC Nexus v4.1.0 — System Architecture &amp;amp; Automated GRC Workflow Flowchart&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px;color:#475569'&gt;Docker Compose Stack (db + ai + web) · Two-Layer Tenant Isolation · Multi-Scanner Auto-Correlation · Multiplicative Risk Cascade · Hybrid-RAG AI Co-Pilot&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#cbd5e1;fontSize=15;fontColor=#0f172a;align=left;spacingLeft=16;" vertex="1" parent="1">
+          <mxGeometry x="24" y="16" width="1752" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="z_s1" value="&lt;b&gt;STAGE 1 — MULTI-TENANT AUTHENTICATION, 2FA &amp;amp; WORKSPACE ISOLATION GATE&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#10b981;strokeWidth=1.5;dashed=1;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=12;fontColor=#047857;" vertex="1" parent="1">
+          <mxGeometry x="56" y="84" width="1720" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="z_s2" value="&lt;b&gt;STAGE 2 — MULTI-SCANNER INGESTION &amp;amp; AUTOMATED GRC CORRELATION ENGINE (/vulnerabilities/import/)&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#f59e0b;strokeWidth=1.5;dashed=1;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=12;fontColor=#b45309;" vertex="1" parent="1">
+          <mxGeometry x="56" y="326" width="1720" height="204" as="geometry" />
+        </mxCell>
+        <mxCell id="z_s3" value="&lt;b&gt;STAGE 3 — RISK CASCADE, CONTINUOUS ASSURANCE &amp;amp; TWO-STAGE AUDIT SIGN-OFF LOOP&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#eff6ff;strokeColor=#3b82f6;strokeWidth=1.5;dashed=1;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=12;fontColor=#1d4ed8;" vertex="1" parent="1">
+          <mxGeometry x="56" y="574" width="1720" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="z_s4" value="&lt;b&gt;STAGE 4 — DOCKERIZED HYBRID-RAG AI CO-PILOT MICROSERVICE (grc-ai-1 · Port 8001 · /ai/)&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#8b5cf6;strokeWidth=1.5;dashed=1;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=12;fontColor=#6d28d9;" vertex="1" parent="1">
+          <mxGeometry x="56" y="830" width="1720" height="238" as="geometry" />
+        </mxCell>
+        <mxCell id="AUTH_LOGIN" value="&lt;b&gt;1. Sign-In &amp;amp; Brute-Force Guard&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#047857'&gt;&lt;i&gt;core/auth_views.py · Rate Limit&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Per-account &amp;amp; IP backoff&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Mandatory password rotation&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;30m user / 15m admin timeout&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#10b981;strokeWidth=1.8;fontSize=11;fontColor=#064e3b;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="80" y="124" width="262" height="142" as="geometry" />
+        </mxCell>
+        <mxCell id="AUTH_2FA" value="&lt;b&gt;2. Universal TOTP 2FA&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#047857'&gt;&lt;i&gt;core/mfa_views.py · core/qr.py&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Opt-in / self or admin removal&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Pure-Python offline SVG QR&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Hashed recovery backup codes&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#10b981;strokeWidth=1.8;fontSize=11;fontColor=#064e3b;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="420" y="124" width="262" height="142" as="geometry" />
+        </mxCell>
+        <mxCell id="WS_GATE" value="&lt;b&gt;3. Two-Layer Workspace Gate&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#4338ca'&gt;&lt;i&gt;WorkspaceGateMiddleware&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;SUPERADMIN -&amp;gt; /platform/ Hub&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;LEAD/ASST -&amp;gt; /portfolio/ Hub&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;COMPLIANCE_OFFICER -&amp;gt; / Portal&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6366f1;strokeWidth=1.8;fontSize=11;fontColor=#1e1b4b;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="760" y="124" width="272" height="142" as="geometry" />
+        </mxCell>
+        <mxCell id="TENANT_WS" value="&lt;b&gt;4. Isolated Client Workspace&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#4338ca'&gt;&lt;i&gt;Organization &amp;amp; Member Context&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Active org session + switcher&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Exit button (&amp;lt;- All Orgs)&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Strict queryset scoping&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6366f1;strokeWidth=1.8;fontSize=11;fontColor=#1e1b4b;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="1110" y="124" width="264" height="142" as="geometry" />
+        </mxCell>
+        <mxCell id="PG_RLS" value="&lt;b&gt;5. PostgreSQL 16 FORCE RLS&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;&lt;i&gt;grc_can_access_org(bigint)&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Non-superuser role: grc_app&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Session var: app.organization_id&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Cross-tenant denied at DB&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;strokeWidth=1.8;fontSize=11;fontColor=#0f172a;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="1452" y="124" width="298" height="142" as="geometry" />
+        </mxCell>
+        <mxCell id="SCAN_UP" value="&lt;b&gt;1. Upload Scanner Output&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#b45309'&gt;&lt;i&gt;/vulnerabilities/import/&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Nmap (XML/JSON)&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;OpenVAS &amp;amp; Nessus (XML/CSV)&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;OWASP ZAP, Trivy, SARIF 2.1&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#f59e0b;strokeWidth=1.8;fontSize=11;fontColor=#451a03;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="80" y="366" width="262" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="SCAN_PARSE" value="&lt;b&gt;2. Normalize &amp;amp; Deduplicate&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#b45309'&gt;&lt;i&gt;vulnerabilities/scanner_import.py&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Host/IP/Port normalization&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;CVE / CWE / severity extract&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Strict org &amp;amp; dept write guard&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#f59e0b;strokeWidth=1.8;fontSize=11;fontColor=#451a03;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="420" y="366" width="262" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="SCAN_CORR" value="&lt;b&gt;3. Auto-Correlation Engine&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#b45309'&gt;&lt;i&gt;vulnerabilities/scan_correlator.py&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Matches/creates AST-XXXX Asset&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Composite risk score &amp;amp; SLA&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Records immutable ScanImport&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#f59e0b;strokeWidth=1.8;fontSize=11;fontColor=#451a03;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="760" y="366" width="272" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="OUT_ASSET_FIND" value="&lt;b&gt;4a. Assets &amp;amp; CVE Findings&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#1d4ed8'&gt;&lt;i&gt;assets · vulnerabilities&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Auto-adds new hosts to Assets&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Upserts Finding (7-90d SLA)&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Triggers CVE-&amp;gt;Risk signal&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3b82f6;strokeWidth=1.8;fontSize=11;fontColor=#172554;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="1110" y="366" width="264" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="OUT_RISK_COMP_TCK" value="&lt;b&gt;4b. Risks, Compliance &amp;amp; Tickets&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#be123c'&gt;&lt;i&gt;risks · controls · tickets&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Auto-creates/updates Risks&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Flags Controls &amp;amp; Assessment&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Raises Remediation Tickets&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#f43f5e;strokeWidth=1.8;fontSize=11;fontColor=#4c0519;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="1452" y="366" width="298" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="RISK_CALC" value="&lt;b&gt;1. Multiplicative Residual Engine&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#1d4ed8'&gt;&lt;i&gt;risks/services.py&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;residual = inherent * Π(1-red_i)&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Evidence-gated controls&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Non-zero defence-in-depth floor&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3b82f6;strokeWidth=1.8;fontSize=11;fontColor=#172554;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="80" y="614" width="262" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="APPETITE_KRI" value="&lt;b&gt;2. Appetite, KRI &amp;amp; NIS2 Clocks&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#be123c'&gt;&lt;i&gt;send_escalations · sweep_nis2&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Appetite breach flagging&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;GDPR 72h &amp;amp; NIS2 24h/72h/30d&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Auto-clear on resolution&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#f43f5e;strokeWidth=1.8;fontSize=11;fontColor=#4c0519;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="420" y="614" width="262" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="EVIDENCE_CTRL" value="&lt;b&gt;3. Controls &amp;amp; SHA-256 Evidence&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#0f766e'&gt;&lt;i&gt;audits/models.py · ControlTest&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Control test (Pass/Partial/Fail)&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;5-dimension Evidence Scoring&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Immutable EvidenceVersion hash&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#14b8a6;strokeWidth=1.8;fontSize=11;fontColor=#134e4a;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="760" y="614" width="272" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="AUDIT_SIGNOFF" value="&lt;b&gt;4. Two-Stage Audit Sign-Off&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#1d4ed8'&gt;&lt;i&gt;ReviewComment &amp;amp; Sign-Off&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;CO marks ready_for_review&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Assistant prelim verification&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Lead Auditor final approval&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3b82f6;strokeWidth=1.8;fontSize=11;fontColor=#172554;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="1110" y="614" width="264" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="REPORTS_EXP" value="&lt;b&gt;5. Executive PDFs &amp;amp; Forensic Log&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;&lt;i&gt;WeasyPrint · Core AuditLog&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Per-audit &amp;amp; Monthly Board PDFs&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;SoA Report &amp;amp; Excel Round-Trip&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;/history/ + audit_trail.jsonl&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;strokeWidth=1.8;fontSize=11;fontColor=#0f172a;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="1452" y="614" width="298" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="AI_UI" value="&lt;b&gt;1. AI Co-Pilot Workspace (/ai/)&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#6d28d9'&gt;&lt;i&gt;app/ai_assistant/views.py&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Chat + Knowledge Base + Calc&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Links in Layer 1 &amp;amp; 2 sidebars&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Per-request history isolation&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#8b5cf6;strokeWidth=1.8;fontSize=11;fontColor=#2e1065;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="80" y="874" width="262" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="AI_CTX" value="&lt;b&gt;2. Tenant GRC Context Builder&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#4338ca'&gt;&lt;i&gt;ai_assistant/context_builder.py&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Queries active org only&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Live asset/risk/finding KPIs&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Attaches posture to prompt&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6366f1;strokeWidth=1.8;fontSize=11;fontColor=#1e1b4b;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="420" y="874" width="262" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="AI_RAG" value="&lt;b&gt;3. Hybrid RAG &amp;amp; Reranker&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#6d28d9'&gt;&lt;i&gt;grc-ai-1 (FastAPI :8001)&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;1043 chunks across 9 workbooks&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;BM25 + all-MiniLM-L6-v2 Dense&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;ms-marco-MiniLM-L-6-v2 Rerank&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#8b5cf6;strokeWidth=1.8;fontSize=11;fontColor=#2e1065;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="760" y="874" width="272" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="AI_AGENT" value="&lt;b&gt;4. Self-RAG &amp;amp; Deterministic Risk&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#0e7490'&gt;&lt;i&gt;ai_engine/agent.py&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;CIA x Likelihood 5x5 + SLA days&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Offline RAG Synthesizer default&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Opt OpenAI/Groq/Gemini/Ollama&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#06b6d4;strokeWidth=1.8;fontSize=11;fontColor=#164e63;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="1110" y="874" width="264" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="AI_STAGE" value="&lt;b&gt;5. Cited Reply &amp;amp; Risk Staging&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#047857'&gt;&lt;i&gt;/ai/stage-risk/ -&amp;gt; risks.Risk&lt;/i&gt;&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Framework section citations&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;1-click Stage Draft to Risk Reg.&lt;/font&gt;&lt;br&gt;&lt;font style='font-size:10px;color:#334155'&gt;Superadmin KB reload + Audit&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#10b981;strokeWidth=1.8;fontSize=11;fontColor=#064e3b;align=left;verticalAlign=top;spacingTop=6;spacingLeft=8;spacingRight=8;" vertex="1" parent="1">
+          <mxGeometry x="1452" y="874" width="298" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s1_1" value="verify" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="AUTH_LOGIN" target="AUTH_2FA">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s1_2" value="session" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="AUTH_2FA" target="WS_GATE">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s1_3" value="select org" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="WS_GATE" target="TENANT_WS">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s1_4" value="set org_id" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="TENANT_WS" target="PG_RLS">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s2_1" value="XML/JSON" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="SCAN_UP" target="SCAN_PARSE">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s2_2" value="findings" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="SCAN_PARSE" target="SCAN_CORR">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s2_3" value="upsert" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="SCAN_CORR" target="OUT_ASSET_FIND">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s2_4" value="cascade" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="OUT_ASSET_FIND" target="OUT_RISK_COMP_TCK">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s3_1" value="breach?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="RISK_CALC" target="APPETITE_KRI">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s3_2" value="verify" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="APPETITE_KRI" target="EVIDENCE_CTRL">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s3_3" value="review" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="EVIDENCE_CTRL" target="AUDIT_SIGNOFF">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s3_4" value="publish" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="AUDIT_SIGNOFF" target="REPORTS_EXP">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s4_1" value="prompt" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="AI_UI" target="AI_CTX">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s4_2" value="HTTP JSON" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="AI_CTX" target="AI_RAG">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s4_3" value="top-k" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="AI_RAG" target="AI_AGENT">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_s4_4" value="draft" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#475569;strokeWidth=1.5;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="AI_AGENT" target="AI_STAGE">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f_x1" value="recompute residual" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.5;exitY=1.0;exitDx=0;exitDy=0;entryX=0.5;entryY=0.0;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#b45309;strokeWidth=1.5;dashed=1;dashPattern=6 4;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="OUT_RISK_COMP_TCK" target="RISK_CALC">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1601" y="550" />
+              <mxPoint x="211" y="550" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="f_x2" value="scoped tenant context" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.5;exitY=1.0;exitDx=0;exitDy=0;entryX=0.5;entryY=0.0;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#4338ca;strokeWidth=1.5;dashed=1;dashPattern=6 4;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="TENANT_WS" target="AI_CTX">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1242" y="304" />
+              <mxPoint x="34" y="304" />
+              <mxPoint x="34" y="806" />
+              <mxPoint x="551" y="806" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="f_x3" value="1-click Stage to Risk" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.5;exitY=0.0;exitDx=0;exitDy=0;entryX=0.75;entryY=1.0;entryDx=0;entryDy=0;startArrow=none;startFill=0;endArrow=classic;endFill=1;strokeColor=#047857;strokeWidth=1.5;dashed=1;dashPattern=6 4;fontSize=10;fontColor=#1e293b;labelBackgroundColor=#ffffff;fontStyle=1;" edge="1" parent="1" source="AI_STAGE" target="RISK_CALC">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1601" y="806" />
+              <mxPoint x="276" y="806" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
