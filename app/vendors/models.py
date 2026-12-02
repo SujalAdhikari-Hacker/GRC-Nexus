@@ -165,19 +165,11 @@ class Vendor(models.Model):
         return f"{self.vendor_id or 'NEW'} — {self.name}"
 
     def save(self, *args, **kwargs):
+        from core.rls import next_sequential_ref
         from core.tenancy import assign_organization
         assign_organization(self)
         if not self.vendor_id:
-            last = Vendor.objects.exclude(vendor_id__isnull=True).exclude(vendor_id='').order_by('-id').first()
-            next_num = 1
-            if last and last.vendor_id:
-                try:
-                    next_num = int(last.vendor_id.split('-')[-1]) + 1
-                except (ValueError, IndexError):
-                    next_num = Vendor.objects.count() + 1
-            while Vendor.objects.filter(vendor_id=f'VEN-{next_num:04d}').exists():
-                next_num += 1
-            self.vendor_id = f'VEN-{next_num:04d}'
+            self.vendor_id = next_sequential_ref(Vendor, 'vendor_id', 'VEN-')
         super().save(*args, **kwargs)
 
     # ---- contract lifecycle (derived) ----
@@ -330,17 +322,9 @@ class VendorAssessment(models.Model):
         return f"{self.assessment_id or 'NEW'} — {self.vendor.name}"
 
     def save(self, *args, **kwargs):
+        from core.rls import next_sequential_ref
         if not self.assessment_id:
-            last = VendorAssessment.objects.exclude(assessment_id__isnull=True).exclude(assessment_id='').order_by('-id').first()
-            next_num = 1
-            if last and last.assessment_id:
-                try:
-                    next_num = int(last.assessment_id.split('-')[-1]) + 1
-                except (ValueError, IndexError):
-                    next_num = VendorAssessment.objects.count() + 1
-            while VendorAssessment.objects.filter(assessment_id=f'VRA-{next_num:04d}').exists():
-                next_num += 1
-            self.assessment_id = f'VRA-{next_num:04d}'
+            self.assessment_id = next_sequential_ref(VendorAssessment, 'assessment_id', 'VRA-')
 
         # Snapshot the vendor's tier at assessment time (only when the
         # assessment is first created — edits must not rewrite history).

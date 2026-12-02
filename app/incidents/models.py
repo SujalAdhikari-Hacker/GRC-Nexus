@@ -224,14 +224,9 @@ class Incident(models.Model):
     @classmethod
     def next_reference(cls):
         """Monotonic human reference, e.g. ``INC-2026-0007``."""
+        from core.rls import next_sequential_ref
         year = timezone.localdate().year
-        prefix = f'INC-{year}-'
-        last = (
-            cls.objects.filter(reference__startswith=prefix)
-            .order_by('-reference').values_list('reference', flat=True).first()
-        )
-        seq = int(last.rsplit('-', 1)[1]) + 1 if last else 1
-        return f'{prefix}{seq:04d}'
+        return next_sequential_ref(cls, 'reference', f'INC-{year}-')
 
     def _stamp_lifecycle_dates(self):
         """Keep the timeline columns consistent with ``status``.

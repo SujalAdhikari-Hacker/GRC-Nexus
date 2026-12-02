@@ -25,10 +25,59 @@ The policies are installed by migration ``core.0011_enable_rls`` and can be
 re-applied with ``python manage.py enable_rls``. They require PostgreSQL; the
 middleware is a no-op on other backends.
 """
+from contextlib import contextmanager
+
 from django.contrib.auth import get_user_model
 from django.db import connection as default_connection
 
 from .permissions import SHAREABLE_MODELS
+
+
+@contextmanager
+def rls_bypass_for_id_generation(connection=None):
+    """Temporarily enable ``app.bypass_rls`` only while allocating a table-wide sequential reference ID."""
+    conn = connection or default_connection
+    if conn.vendor != 'postgresql':
+        yield
+        return
+
+    prev = 'off'
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT current_setting('app.bypass_rls', true)")
+        row = cursor.fetchone()
+        if row and row[0]:
+            prev = row[0]
+        cursor.execute("SELECT set_config('app.bypass_rls', 'on', false)")
+    try:
+        yield
+    finally:
+        if not conn.needs_rollback:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.bypass_rls', %s, false)", [prev])
+
+
+def next_sequential_ref(model_cls, field_name: str, prefix: str, width: int = 4) -> str:
+    """Allocate the next unique ``<prefix><zero-padded int>`` across all tenants cleanly under PostgreSQL RLS."""
+    with rls_bypass_for_id_generation():
+        existing = model_cls.objects.filter(
+            **{f'{field_name}__startswith': prefix}
+        ).values_list(field_name, flat=True)
+        max_num = 0
+        plen = len(prefix)
+        for val in existing:
+            if not val:
+                continue
+            suffix = val[plen:]
+            try:
+                num = int(suffix)
+                if num > max_num:
+                    max_num = num
+            except (ValueError, TypeError):
+                continue
+        next_num = max_num + 1
+        while model_cls.objects.filter(**{field_name: f'{prefix}{next_num:0{width}d}'}).exists():
+            next_num += 1
+        return f'{prefix}{next_num:0{width}d}'
 
 # Tables that must never be filtered by tenant/department RLS.
 EXCLUDED_TABLES = {

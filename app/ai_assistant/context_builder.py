@@ -8,6 +8,7 @@ from frameworks.models import ComplianceAssessment
 from incidents.models import Incident
 from risks.models import Risk
 from tickets.models import Ticket
+from vendors.models import Vendor
 from vulnerabilities.models import Finding
 
 
@@ -30,6 +31,7 @@ def build_tenant_grc_context(user, organization=None) -> dict:
         organization=organization,
     )
     incidents = scope_queryset(Incident.objects.exclude(status='closed'), user, organization=organization)
+    vendors = scope_queryset(Vendor.objects.all(), user, organization=organization)
 
     readiness_values = [
         a.readiness_percent for a in assessments if a.readiness_percent is not None
@@ -39,6 +41,18 @@ def build_tenant_grc_context(user, organization=None) -> dict:
     top_risks = [
         f'{r.title[:60]} (Score: {r.residual_score}/25)'
         for r in risks.order_by('-residual_score')[:3]
+    ]
+    recent_assets = [
+        f"{a.asset_id or f'AST-{a.pk}'}: {a.name[:50]} ({a.environment})"
+        for a in assets.order_by('-id')[:5]
+    ]
+    recent_tickets = [
+        f"{t.ticket_id or f'TKT-{t.pk}'}: {t.title[:50]} ({t.get_status_display()})"
+        for t in tickets.order_by('-id')[:5]
+    ]
+    recent_vendors = [
+        f"{v.vendor_id or f'VEN-{v.pk}'}: {v.name[:50]}"
+        for v in vendors.order_by('-id')[:5]
     ]
 
     return {
@@ -56,4 +70,7 @@ def build_tenant_grc_context(user, organization=None) -> dict:
         'tickets_open': tickets.count(),
         'incidents_open': incidents.count(),
         'top_risks': top_risks,
+        'recent_assets': recent_assets,
+        'recent_tickets': recent_tickets,
+        'recent_vendors': recent_vendors,
     }

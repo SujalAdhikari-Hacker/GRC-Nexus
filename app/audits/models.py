@@ -683,20 +683,12 @@ class ActionItem(models.Model):
         return f"{self.action_id or 'NEW'} — {self.title[:60]}"
 
     def save(self, *args, **kwargs):
+        from core.rls import next_sequential_ref
         from core.tenancy import assign_organization
         assign_organization(self)
         # Auto-generate ID
         if not self.action_id:
-            last = ActionItem.objects.exclude(action_id__isnull=True).exclude(action_id='').order_by('-id').first()
-            next_num = 1
-            if last and last.action_id:
-                try:
-                    next_num = int(last.action_id.split('-')[-1]) + 1
-                except (ValueError, IndexError):
-                    next_num = ActionItem.objects.count() + 1
-            while ActionItem.objects.filter(action_id=f'ACT-{next_num:04d}').exists():
-                next_num += 1
-            self.action_id = f'ACT-{next_num:04d}'
+            self.action_id = next_sequential_ref(ActionItem, 'action_id', 'ACT-')
 
         # Auto-complete behaviors
         if self.status == 'completed':

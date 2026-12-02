@@ -34,6 +34,7 @@ class Intent(Enum):
     STATUS_QUERY = "status_query"
     POLICY_QUERY = "policy_query"
     VULNERABILITY_FINDING = "vuln_finding"
+    WORKSPACE_ACTION = "workspace_action"
 
 
 @dataclass
@@ -61,10 +62,40 @@ class AgentResponse:
     citations: List[RetrievedChunk] = field(default_factory=list)
     risk_score: Optional[RiskScore] = None
     risk_register_draft: Optional[Dict[str, Any]] = None
+    workspace_action: Optional[Dict[str, Any]] = None
     rewritten_query: Optional[str] = None
     faithfulness_ok: bool = True
     used_fallback: bool = False
     provider: str = "rag-synthesizer"
+
+
+_TYPO_MAP = {
+    "accets": "assets",
+    "accet": "asset",
+    "asets": "assets",
+    "aset": "asset",
+    "assests": "assets",
+    "assest": "asset",
+    "venders": "vendors",
+    "vender": "vendor",
+    "tikets": "tickets",
+    "tiket": "ticket",
+    "tickts": "tickets",
+    "tickt": "ticket",
+    "incedents": "incidents",
+    "incedent": "incident",
+    "cntrls": "controls",
+    "cntrl": "control",
+    "policys": "policies",
+    "polici": "policy",
+}
+
+
+def _normalize_typos(text: str) -> str:
+    def _sub(match):
+        word = match.group(0)
+        return _TYPO_MAP.get(word.lower(), word)
+    return re.sub(r"\b[a-zA-Z]+\b", _sub, text or "")
 
 
 CASUAL_PATTERNS = [
@@ -78,8 +109,9 @@ CASUAL_PATTERNS = [
 STATUS_PATTERNS = [
     r"(system status|platform status|how('s| is) (my |our |the )?(data|system|platform|organization|org|posture))",
     r"(dashboard|overview|posture summary|security posture|metrics|stats|statistics|readiness)",
-    r"(how many (assets|vulns|vulnerabilities|findings|risks|controls|vendors|policies|assessments))",
+    r"(how many (assets|vulns|vulnerabilities|findings|risks|controls|vendors|policies|assessments|tickets|incidents))",
     r"(what('s| is) (in|on) (the|our|my) (system|database|platform|dashboard|register|workspace))",
+    r"\b(list|show|view|what are|give me)\b.*\b(assets|risks|findings|tickets|vendors|controls|incidents|policies|posture)\b",
 ]
 
 VULN_PATTERNS = [
@@ -95,17 +127,41 @@ COMPILED_CASUAL = [re.compile(p, re.IGNORECASE) for p in CASUAL_PATTERNS]
 COMPILED_STATUS = [re.compile(p, re.IGNORECASE) for p in STATUS_PATTERNS]
 COMPILED_VULN = [re.compile(p, re.IGNORECASE) for p in VULN_PATTERNS]
 
+_ACTION_VERB_RE = re.compile(r"\b(add|create|register|log|open|make|insert|record|stage|put|new)\b", re.IGNORECASE)
+_LIST_OR_ACTION_RE = re.compile(r"\b(add|create|make|log|open|register|stage|list|show)\b", re.IGNORECASE)
+_GRC_DOMAIN_RE = re.compile(
+    r"\b(asset|assets|risk|risks|ticket|tickets|vendor|vendors|incident|incidents|control|controls|policy|policies|"
+    r"finding|findings|vuln|vulnerability|vulnerabilities|cve|iso|nist|cis|soc|nrb|status|posture|audit)\b",
+    re.IGNORECASE,
+)
+_ACTION_ENTITY_RE = re.compile(
+    r"\b(assets?|servers?|devices?|hosts?|laptops?|databases?|risks?|tickets?|tasks?|vendors?|suppliers?|incidents?|breaches|breach|controls?|policies|policy)\b",
+    re.IGNORECASE,
+)
+_INFO_QUESTION_RE = re.compile(
+    r"^(how do|how to|what does|what is|why|explain|tell me about)\b",
+    re.IGNORECASE,
+)
+
 
 def classify_intent(message: str) -> Intent:
-    msg = (message or "").strip()
-    if len(msg.split()) <= 4 and any(p.search(msg) for p in COMPILED_CASUAL):
-        return Intent.CASUAL
-    if any(p.search(msg) for p in COMPILED_CASUAL):
-        return Intent.CASUAL
-    if any(p.search(msg) for p in COMPILED_STATUS):
+    raw = (message or "").strip()
+    norm = _normalize_typos(raw)
+    words = norm.split()
+
+    if len(words) <= 6 and any(p.search(norm) for p in COMPILED_CASUAL):
+        if not _LIST_OR_ACTION_RE.search(norm) and not _GRC_DOMAIN_RE.search(norm):
+            return Intent.CASUAL
+
+    if any(p.search(norm) for p in COMPILED_STATUS):
         return Intent.STATUS_QUERY
-    if any(p.search(msg) for p in COMPILED_VULN):
+
+    if not _INFO_QUESTION_RE.search(norm) and _ACTION_VERB_RE.search(norm) and _ACTION_ENTITY_RE.search(norm):
+        return Intent.WORKSPACE_ACTION
+
+    if any(p.search(norm) for p in COMPILED_VULN):
         return Intent.VULNERABILITY_FINDING
+
     return Intent.POLICY_QUERY
 
 
@@ -421,6 +477,15 @@ class ISDAgent:
                 provider=self.llm.provider,
             )
 
+        if intent == Intent.WORKSPACE_ACTION:
+            reply, action = self._build_workspace_action(user_message, grc_context)
+            return AgentResponse(
+                reply=reply,
+                intent=intent,
+                workspace_action=action,
+                provider=self.llm.provider,
+            )
+
         hist_dicts = [{"role": m.role, "content": m.content} for m in turn_history]
         chunks = self.retriever.retrieve(user_message, conversation_history=hist_dicts)
 
@@ -474,6 +539,17 @@ class ISDAgent:
                 f"| **Compliance Assessments** | {grc_context.get('assessments_count', 0)} active (Avg readiness: {grc_context.get('avg_readiness', 0)}%) |",
                 f"| **Operations** | {grc_context.get('tickets_open', 0)} open tickets · {grc_context.get('incidents_open', 0)} open incidents |\n",
             ])
+            for heading, items in [
+                ("**Recent Active Assets:**", grc_context.get("recent_assets") or []),
+                ("**Top Open Risks:**", grc_context.get("top_risks") or []),
+                ("**Open Tickets:**", grc_context.get("recent_tickets") or []),
+                ("**Registered Vendors:**", grc_context.get("recent_vendors") or []),
+            ]:
+                if items:
+                    lines.append(heading)
+                    for item in items:
+                        lines.append(f"- {item}")
+                    lines.append("")
         lines.extend([
             "| AI Subsystem | Status |",
             "|:---|:---|",
@@ -537,3 +613,228 @@ class ISDAgent:
             f"- Recommended Remediation SLA: **{rs.sla_days} days**"
         )
         return rs, draft, extra
+
+    def _build_workspace_action(
+        self,
+        message: str,
+        grc_context: Optional[Dict[str, Any]] = None,
+    ) -> tuple[str, dict]:
+        norm = _normalize_typos(message or "").strip()
+        low = norm.lower()
+        org_name = (grc_context or {}).get("organization_name") or "Active Organization"
+
+        # Determine target entity
+        if re.search(r"\b(assets?|servers?|devices?|hosts?|laptops?|databases?)\b", low):
+            entity_type = "asset"
+            entity_label = "Asset"
+        elif re.search(r"\b(tickets?|tasks?)\b", low):
+            entity_type = "ticket"
+            entity_label = "Ticket"
+        elif re.search(r"\b(vendors?|suppliers?)\b", low):
+            entity_type = "vendor"
+            entity_label = "Vendor"
+        elif re.search(r"\b(incidents?|breaches|breach)\b", low):
+            entity_type = "incident"
+            entity_label = "Incident"
+        elif re.search(r"\b(controls?)\b", low):
+            entity_type = "control"
+            entity_label = "Control"
+        elif re.search(r"\b(policies|policy)\b", low):
+            entity_type = "policy"
+            entity_label = "Policy"
+        else:
+            entity_type = "risk"
+            entity_label = "Risk"
+
+        # Extract candidate name/title
+        quoted = re.search(r'["\']([^"\']{2,140})["\']', norm)
+        named = re.search(r"\b(?:named|called|titled|name is|title is)\s+([^,.?!;]{2,140})", norm, re.IGNORECASE)
+        if quoted:
+            raw_title = quoted.group(1).strip()
+        elif named:
+            raw_title = re.split(r"\s+(?:in|under|with|to|for)\s+(?:test|prod|production|staging|dev|development|dr)\b", named.group(1), flags=re.IGNORECASE)[0].strip()
+        else:
+            cleaned = norm
+            prefix_re = re.compile(
+                r"^(?:hey|hi|hello|yo|ok|okay|so|bro|buddy|ai|copilot|please|pls|can you|could you|would you|"
+                r"will you|i want you to|i want to|i need you to|i need to|help me|let's|lets)[,\s]+",
+                re.IGNORECASE,
+            )
+            while True:
+                nxt = prefix_re.sub("", cleaned).strip()
+                if nxt == cleaned:
+                    break
+                cleaned = nxt
+            cleaned = re.sub(
+                r"^(?:add|create|register|log|open|make|insert|record|stage|put)\s+",
+                "",
+                cleaned,
+                flags=re.IGNORECASE,
+            )
+            cleaned = re.sub(r"^(?:one|an?|the|new)\s+", "", cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(
+                r"\s+(?:in here|right here|here|for me|into the system|to the system|in workspace|please)[?.!\s]*$",
+                "",
+                cleaned,
+                flags=re.IGNORECASE,
+            ).strip(" .?!,")
+            cleaned = re.sub(r"\s+(?:in|with)\s+(?:test|prod|production|staging|dev|development)\s+environment$", "", cleaned, flags=re.IGNORECASE).strip()
+            raw_title = cleaned
+
+        raw_low = raw_title.lower().strip()
+        if not raw_title or raw_low in ("test", f"test {entity_type}", f"test {entity_type}s"):
+            raw_title = f"Test {entity_label}" if "test" in low else f"New {entity_label}"
+        elif raw_low in (entity_type, f"{entity_type}s", "server", "device", "host", "database"):
+            raw_title = f"Test {raw_title.title()}" if "test" in low else f"New {raw_title.title()}"
+        elif raw_title == raw_title.lower():
+            raw_title = raw_title.title()
+
+        raw_title = raw_title[:200]
+        ip_match = re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", norm)
+        host_match = re.search(r"\b([a-zA-Z0-9-]+\.[a-zA-Z0-9.-]+)\b", norm)
+        host_val = ""
+        if host_match and not re.match(r"^\d+\.\d+\.\d+\.\d+$", host_match.group(1)):
+            host_val = host_match.group(1)
+
+        if entity_type == "asset":
+            if re.search(r"\b(software|app|application|api|saas|erp)\b", low):
+                asset_type = "software"
+            elif re.search(r"\b(database|db|data|bucket|storage|s3)\b", low):
+                asset_type = "data"
+            elif re.search(r"\b(network|firewall|router|switch|vpn|gateway)\b", low):
+                asset_type = "network"
+            elif re.search(r"\b(service|cloud|microservice|cluster)\b", low):
+                asset_type = "service"
+            else:
+                asset_type = "hardware"
+
+            if "staging" in low:
+                environment = "staging"
+            elif re.search(r"\b(dev|development)\b", low):
+                environment = "development"
+            elif re.search(r"\b(dr|disaster recovery)\b", low):
+                environment = "dr"
+            elif "test" in low:
+                environment = "test"
+            else:
+                environment = "production"
+
+            criticality = 4 if "critical" in low else (3 if "high" in low else (1 if "low" in low else 2))
+            fields = {
+                "name": raw_title,
+                "asset_type": asset_type,
+                "environment": environment,
+                "criticality": criticality,
+                "ip_address": ip_match.group(0) if ip_match else "",
+                "hostname": host_val,
+                "description": f"Created via GRC Nexus AI Co-Pilot from request: {norm[:300]}",
+            }
+            summary_lines = [
+                f"### Ready to Create Asset in **{org_name}**\n",
+                f"- **Name:** `{fields['name']}`",
+                f"- **Type:** `{asset_type}` · **Environment:** `{environment}` · **Criticality:** `{criticality}/4`",
+            ]
+            if fields["ip_address"]:
+                summary_lines.append(f"- **IP Address:** `{fields['ip_address']}`")
+        elif entity_type == "risk":
+            lik = 4 if "high" in low or "critical" in low else (2 if "low" in low else 3)
+            imp = 5 if "critical" in low else (4 if "high" in low else (2 if "low" in low else 3))
+            fields = {
+                "title": raw_title,
+                "likelihood": lik,
+                "impact": imp,
+                "treatment_strategy": "accept" if "accept" in low else ("transfer" if "transfer" in low else ("avoid" if "avoid" in low else "mitigate")),
+                "description": f"Logged via GRC Nexus AI Co-Pilot: {norm[:400]}",
+            }
+            summary_lines = [
+                f"### Ready to Add Risk in **{org_name}**\n",
+                f"- **Title:** `{fields['title']}`",
+                f"- **Likelihood:** `{lik}/5` · **Impact:** `{imp}/5` · **Treatment:** `{fields['treatment_strategy']}`",
+            ]
+        elif entity_type == "ticket":
+            prio = 4 if "critical" in low else (3 if "high" in low else (1 if "low" in low else 2))
+            fields = {
+                "title": raw_title,
+                "priority": prio,
+                "description": f"Created via GRC Nexus AI Co-Pilot: {norm[:400]}",
+            }
+            summary_lines = [
+                f"### Ready to Open Ticket in **{org_name}**\n",
+                f"- **Title:** `{fields['title']}`",
+                f"- **Priority:** `{prio}/4`",
+            ]
+        elif entity_type == "vendor":
+            svc = (
+                "cloud" if re.search(r"\b(cloud|aws|azure|gcp|hosting)\b", low) else
+                "managed" if "managed" in low else
+                "consulting" if "consult" in low else
+                "payments" if "payment" in low else
+                "hardware" if "hardware" in low else
+                "saas"
+            )
+            tier = 1 if "critical" in low or "tier 1" in low else (2 if "important" in low or "tier 2" in low else 3)
+            fields = {
+                "name": raw_title,
+                "service": svc,
+                "tier": tier,
+                "description": f"Registered via GRC Nexus AI Co-Pilot: {norm[:400]}",
+            }
+            summary_lines = [
+                f"### Ready to Register Vendor in **{org_name}**\n",
+                f"- **Vendor Name:** `{fields['name']}`",
+                f"- **Service:** `{svc}` · **Criticality:** `Tier {tier}`",
+            ]
+        elif entity_type == "incident":
+            sev = "critical" if "critical" in low else ("high" if "high" in low else ("low" if "low" in low else "medium"))
+            itype = (
+                "phishing" if "phish" in low else
+                "ransomware" if "ransom" in low else
+                "malware" if "malware" in low else
+                "data_breach" if "breach" in low or "leak" in low else
+                "unauthorized_access" if "unauthor" in low else
+                "ddos" if "ddos" in low else
+                "other"
+            )
+            fields = {
+                "title": raw_title,
+                "severity": sev,
+                "incident_type": itype,
+                "description": f"Reported via GRC Nexus AI Co-Pilot: {norm[:400]}",
+            }
+            summary_lines = [
+                f"### Ready to Log Security Incident in **{org_name}**\n",
+                f"- **Title:** `{fields['title']}`",
+                f"- **Severity:** `{sev}` · **Type:** `{itype}`",
+            ]
+        elif entity_type == "control":
+            code_match = re.search(r"\b(CTL-[A-Za-z0-9-]+)\b", norm, re.IGNORECASE)
+            ctype = "detective" if "detective" in low else ("corrective" if "corrective" in low else "preventive")
+            fields = {
+                "name": raw_title,
+                "code": code_match.group(1).upper() if code_match else "",
+                "control_type": ctype,
+                "description": f"Created via GRC Nexus AI Co-Pilot: {norm[:400]}",
+            }
+            summary_lines = [
+                f"### Ready to Create Control in **{org_name}**\n",
+                f"- **Name:** `{fields['name']}` · **Type:** `{ctype}`",
+            ]
+        else:  # policy
+            code_match = re.search(r"\b(POL-[A-Za-z0-9-]+)\b", norm, re.IGNORECASE)
+            fields = {
+                "title": raw_title,
+                "code": code_match.group(1).upper() if code_match else "",
+                "description": f"Drafted via GRC Nexus AI Co-Pilot: {norm[:400]}",
+            }
+            summary_lines = [
+                f"### Ready to Create Policy Draft in **{org_name}**\n",
+                f"- **Title:** `{fields['title']}`",
+            ]
+
+        summary_lines.append(f"\nReview or tweak the fields below, then click **Create {entity_label}** to save it straight into **{org_name}**.")
+        return "\n".join(summary_lines), {
+            "entity_type": entity_type,
+            "label": entity_label,
+            "organization": org_name,
+            "fields": fields,
+        }

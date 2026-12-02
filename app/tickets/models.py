@@ -113,20 +113,12 @@ class Ticket(models.Model):
         return f"{self.ticket_id or 'NEW'} — {self.title[:60]}"
 
     def save(self, *args, **kwargs):
+        from core.rls import next_sequential_ref
         from core.tenancy import assign_organization
         assign_organization(self)
         # Auto-generate ID
         if not self.ticket_id:
-            last = Ticket.objects.exclude(ticket_id__isnull=True).exclude(ticket_id='').order_by('-id').first()
-            next_num = 1
-            if last and last.ticket_id:
-                try:
-                    next_num = int(last.ticket_id.split('-')[-1]) + 1
-                except (ValueError, IndexError):
-                    next_num = Ticket.objects.count() + 1
-            while Ticket.objects.filter(ticket_id=f'TKT-{next_num:04d}').exists():
-                next_num += 1
-            self.ticket_id = f'TKT-{next_num:04d}'
+            self.ticket_id = next_sequential_ref(Ticket, 'ticket_id', 'TKT-')
 
         from django.utils import timezone
 

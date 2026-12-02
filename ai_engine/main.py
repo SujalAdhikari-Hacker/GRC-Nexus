@@ -89,6 +89,7 @@ class ChatResponse(BaseModel):
     citations: List[CitationModel]
     risk_score: Optional[RiskScoreModel] = None
     risk_register_draft: Optional[Dict[str, Any]] = None
+    workspace_action: Optional[Dict[str, Any]] = None
     faithfulness_ok: bool = True
     used_fallback: bool = False
     provider: str = "rag-synthesizer"
@@ -149,6 +150,7 @@ def _format_response(resp: AgentResponse) -> ChatResponse:
         citations=citations,
         risk_score=rs_model,
         risk_register_draft=resp.risk_register_draft,
+        workspace_action=resp.workspace_action,
         faithfulness_ok=resp.faithfulness_ok,
         used_fallback=resp.used_fallback,
         provider=resp.provider,

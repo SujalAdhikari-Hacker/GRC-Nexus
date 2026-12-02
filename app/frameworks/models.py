@@ -112,19 +112,11 @@ class ComplianceAssessment(_dj_models.Model):
         return f"{self.assessment_id or 'NEW'} — {self.name}"
 
     def save(self, *args, **kwargs):
+        from core.rls import next_sequential_ref
         from core.tenancy import assign_organization
         assign_organization(self)
         if not self.assessment_id:
-            last = ComplianceAssessment.objects.exclude(assessment_id__isnull=True).exclude(assessment_id='').order_by('-id').first()
-            next_num = 1
-            if last and last.assessment_id:
-                try:
-                    next_num = int(last.assessment_id.split('-')[-1]) + 1
-                except (ValueError, IndexError):
-                    next_num = ComplianceAssessment.objects.count() + 1
-            while ComplianceAssessment.objects.filter(assessment_id=f'CMP-{next_num:04d}').exists():
-                next_num += 1
-            self.assessment_id = f'CMP-{next_num:04d}'
+            self.assessment_id = next_sequential_ref(ComplianceAssessment, 'assessment_id', 'CMP-')
         super().save(*args, **kwargs)
 
     # ---------- Computed stats ----------

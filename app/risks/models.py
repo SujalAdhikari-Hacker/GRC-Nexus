@@ -537,17 +537,9 @@ class RiskException(models.Model):
         return f"{self.exception_id or 'NEW'} — {self.title[:60]}"
 
     def save(self, *args, **kwargs):
+        from core.rls import next_sequential_ref
         if not self.exception_id:
-            last = RiskException.objects.exclude(exception_id__isnull=True).exclude(exception_id='').order_by('-id').first()
-            next_num = 1
-            if last and last.exception_id:
-                try:
-                    next_num = int(last.exception_id.split('-')[-1]) + 1
-                except (ValueError, IndexError):
-                    next_num = RiskException.objects.count() + 1
-            while RiskException.objects.filter(exception_id=f'EXC-{next_num:04d}').exists():
-                next_num += 1
-            self.exception_id = f'EXC-{next_num:04d}'
+            self.exception_id = next_sequential_ref(RiskException, 'exception_id', 'EXC-')
 
         from django.utils import timezone
         today = timezone.localdate()

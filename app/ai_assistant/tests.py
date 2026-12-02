@@ -5,9 +5,14 @@ from django.test import TestCase
 from django.urls import reverse
 
 from assets.models import Asset
+from controls.models import Control
 from core.audit_log import AuditLog
 from core.models import Department, Organization, OrganizationMember, User
+from incidents.models import Incident
+from policies.models import Policy
 from risks.models import Risk
+from tickets.models import Ticket
+from vendors.models import Vendor
 
 
 class AIAssistantTests(TestCase):
@@ -143,3 +148,63 @@ class AIAssistantTests(TestCase):
             self.assertEqual(reload_ok.status_code, 200)
             self.assertEqual(reload_ok.json()['data']['chunk_count'], 1066)
             self.assertTrue(AuditLog.objects.filter(app_label='ai_assistant', model_name='knowledgebase').exists())
+
+    def test_execute_action_creates_tenant_scoped_records_and_validates_inputs(self):
+        self.client.force_login(self.lead_auditor)
+        session = self.client.session
+        session['active_organization_id'] = self.org_a.pk
+        session.save()
+
+        # 1. Create a test Asset in org_a
+        resp_asset = self.client.post(
+            reverse('ai_assistant:execute_action'),
+            {
+                'entity_type': 'asset',
+                'name': 'Test Web Node',
+                'asset_type': 'software',
+                'environment': 'test',
+                'criticality': '3',
+                'ip_address': '10.10.20.5',
+            },
+        )
+        self.assertEqual(resp_asset.status_code, 200)
+        asset_data = resp_asset.json()
+        self.assertTrue(asset_data['ok'])
+        created_asset = Asset.objects.get(pk=asset_data['id'])
+        self.assertEqual(created_asset.organization_id, self.org_a.pk)
+        self.assertEqual(created_asset.environment, 'test')
+        self.assertEqual(created_asset.ip_address, '10.10.20.5')
+        self.assertEqual(asset_data['grc_context']['assets_count'], 2)
+        self.assertTrue(any('Test Web Node' in a for a in asset_data['grc_context']['recent_assets']))
+        self.assertTrue(AuditLog.objects.filter(app_label='assets', model_name='asset', object_id=str(created_asset.pk)).exists())
+
+        # Beta Org cannot see Alpha's newly created asset in context
+        self.assertEqual(Asset.objects.filter(organization=self.org_b).count(), 1)
+
+        # 2. Invalid entity_type and invalid IP fail cleanly with HTTP 400
+        self.assertEqual(
+            self.client.post(reverse('ai_assistant:execute_action'), {'entity_type': 'unknown'}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse('ai_assistant:execute_action'),
+                {'entity_type': 'asset', 'name': 'Bad IP Asset', 'ip_address': 'not-an-ip'},
+            ).status_code,
+            400,
+        )
+
+        # 3. Create Ticket, Vendor, Incident, Control, Policy cleanly
+        for payload, model_cls in [
+            ({'entity_type': 'ticket', 'title': 'Patch Test Node', 'priority': '3'}, Ticket),
+            ({'entity_type': 'vendor', 'name': 'Test Cloud Ltd', 'service': 'cloud', 'tier': '2'}, Vendor),
+            ({'entity_type': 'incident', 'title': 'Suspicious Login Attempt', 'severity': 'high'}, Incident),
+            ({'entity_type': 'control', 'name': 'MFA Enforcement Check', 'control_type': 'preventive'}, Control),
+            ({'entity_type': 'policy', 'title': 'Test Data Handling Standard'}, Policy),
+        ]:
+            r = self.client.post(reverse('ai_assistant:execute_action'), payload)
+            self.assertEqual(r.status_code, 200, msg=r.content)
+            d = r.json()
+            self.assertTrue(d['ok'])
+            obj = model_cls.objects.get(pk=d['id'])
+            self.assertEqual(obj.organization_id, self.org_a.pk)

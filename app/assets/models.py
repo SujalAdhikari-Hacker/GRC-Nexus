@@ -230,20 +230,11 @@ class Asset(models.Model):
         return f"{self.asset_id or 'NO-ID'} - {self.name}"
 
     def save(self, *args, **kwargs):
+        from core.rls import next_sequential_ref
         from core.tenancy import assign_organization
         assign_organization(self)
         if not self.asset_id:
-            last = Asset.objects.exclude(asset_id__isnull=True).exclude(asset_id='').order_by('-id').first()
-            if last and last.asset_id:
-                try:
-                    num = int(last.asset_id.split('-')[-1]) + 1
-                except (ValueError, IndexError):
-                    num = Asset.objects.count() + 1
-            else:
-                num = Asset.objects.count() + 1
-            while Asset.objects.filter(asset_id=f'AST-{num:04d}').exists():
-                num += 1
-            self.asset_id = f'AST-{num:04d}'
+            self.asset_id = next_sequential_ref(Asset, 'asset_id', 'AST-')
         super().save(*args, **kwargs)
 
     def clean(self):

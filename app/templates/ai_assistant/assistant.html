@@ -23,6 +23,11 @@
             <i class="bi bi-cpu"></i>
             {% if ai_health.online and ai_health.kb_ready %}
                 AI Online &middot; {{ ai_health.chunk_count }} chunks
+                {% if ai_health.llm_provider == 'rag-synthesizer' %}
+                    &middot; Offline Hybrid-RAG
+                {% elif ai_health.llm_provider %}
+                    &middot; {{ ai_health.llm_provider|upper }}
+                {% endif %}
             {% elif ai_health.online %}
                 AI Initializing
             {% else %}
@@ -32,7 +37,7 @@
         <span class="badge bg-light text-dark border">
             <i class="bi bi-buildings"></i> {{ grc_context.organization_name }}
         </span>
-        <span class="badge bg-light text-dark border">
+        <span class="badge bg-light text-dark border" id="ctxAssetsBadge">
             Assets: {{ grc_context.assets_count }} &middot; Open Findings: {{ grc_context.findings_open }} &middot; Active Risks: {{ grc_context.risks_active }}
         </span>
     </div>
@@ -73,13 +78,13 @@
                             <div class="small fw-semibold text-primary mb-1"><i class="bi bi-stars"></i> GRC Nexus AI Co-Pilot</div>
                             <div class="small">
                                 Connected to <strong>9 Compliance Frameworks</strong> (ISO 27001, ISO 42001, NIST CSF 2.0, CIS Controls v8, SOC 2, COBIT 2019, CMMC 2.0, NRB Cyber Resilience &amp; AI Guidelines) and your live tenant workspace (<strong>{{ grc_context.organization_name }}</strong>).
-                                Ask a compliance question, request your live posture summary, or paste a security finding to generate a risk score and 1-click Risk Register draft.
+                                Ask a compliance question, request your live assets/posture, paste a security finding for a risk score, or tell me to create a record (e.g. <code>Add a test asset</code>, <code>Open a ticket for patching</code>).
                             </div>
                         </div>
                     </div>
                     <div class="card-footer bg-white">
                         <form id="aiChatForm" class="d-flex gap-2">
-                            <textarea id="aiChatInput" class="form-control" rows="2" placeholder="Ask about ISO 27001 controls, paste a vulnerability finding for risk scoring, or ask 'What is our security posture?'" required></textarea>
+                            <textarea id="aiChatInput" class="form-control" rows="2" placeholder="Ask about ISO 27001 controls, say 'Add a test asset', paste a vulnerability finding, or ask 'Show our assets and posture'" required></textarea>
                             <button type="submit" class="btn btn-primary px-4 text-nowrap" id="aiSendBtn">
                                 <i class="bi bi-send"></i> Send
                             </button>
@@ -105,11 +110,11 @@
                     <div class="card-header bg-white"><strong><i class="bi bi-activity"></i> Live Workspace Context</strong></div>
                     <ul class="list-group list-group-flush small">
                         <li class="list-group-item d-flex justify-content-between"><span>Active Organization</span><strong>{{ grc_context.organization_name }}</strong></li>
-                        <li class="list-group-item d-flex justify-content-between"><span>Active Assets</span><strong>{{ grc_context.assets_count }}</strong></li>
-                        <li class="list-group-item d-flex justify-content-between"><span>Open Findings (Critical)</span><strong>{{ grc_context.findings_open }} ({{ grc_context.findings_critical }})</strong></li>
-                        <li class="list-group-item d-flex justify-content-between"><span>Open Risks (Breached)</span><strong>{{ grc_context.risks_active }} ({{ grc_context.risks_breached }})</strong></li>
-                        <li class="list-group-item d-flex justify-content-between"><span>Controls Implemented</span><strong>{{ grc_context.controls_implemented }} / {{ grc_context.controls_total }}</strong></li>
-                        <li class="list-group-item d-flex justify-content-between"><span>Avg Readiness</span><strong>{{ grc_context.avg_readiness }}%</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Active Assets</span><strong id="ctxAssetsCount">{{ grc_context.assets_count }}</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Open Findings (Critical)</span><strong id="ctxFindingsCount">{{ grc_context.findings_open }} ({{ grc_context.findings_critical }})</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Open Risks (Breached)</span><strong id="ctxRisksCount">{{ grc_context.risks_active }} ({{ grc_context.risks_breached }})</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Controls Implemented</span><strong id="ctxControlsCount">{{ grc_context.controls_implemented }} / {{ grc_context.controls_total }}</strong></li>
+                        <li class="list-group-item d-flex justify-content-between"><span>Avg Readiness</span><strong id="ctxReadinessCount">{{ grc_context.avg_readiness }}%</strong></li>
                     </ul>
                 </div>
             </div>
@@ -252,6 +257,168 @@
         chatBox.scrollTop = chatBox.scrollHeight;
     }
 
+    function updateLiveContext(ctx) {
+        if (!ctx) return;
+        var badge = document.getElementById('ctxAssetsBadge');
+        if (badge) {
+            badge.textContent = 'Assets: ' + ctx.assets_count + ' · Open Findings: ' + ctx.findings_open + ' · Active Risks: ' + ctx.risks_active;
+        }
+        var assetsEl = document.getElementById('ctxAssetsCount');
+        if (assetsEl) assetsEl.textContent = ctx.assets_count;
+        var findEl = document.getElementById('ctxFindingsCount');
+        if (findEl) findEl.textContent = ctx.findings_open + ' (' + ctx.findings_critical + ')';
+        var risksEl = document.getElementById('ctxRisksCount');
+        if (risksEl) risksEl.textContent = ctx.risks_active + ' (' + ctx.risks_breached + ')';
+        var ctrlsEl = document.getElementById('ctxControlsCount');
+        if (ctrlsEl) ctrlsEl.textContent = ctx.controls_implemented + ' / ' + ctx.controls_total;
+        var readyEl = document.getElementById('ctxReadinessCount');
+        if (readyEl) readyEl.textContent = ctx.avg_readiness + '%';
+    }
+
+    function buildSelectField(labelText, options, selectedVal, fieldKey) {
+        var col = document.createElement('div');
+        col.className = 'col-sm-4';
+        var lbl = document.createElement('label');
+        lbl.className = 'form-label mb-1 fw-semibold';
+        lbl.style.fontSize = '0.72rem';
+        lbl.textContent = labelText;
+        var sel = document.createElement('select');
+        sel.className = 'form-select form-select-sm';
+        sel.setAttribute('data-field', fieldKey);
+        options.forEach(function (opt) {
+            var o = document.createElement('option');
+            o.value = String(opt[0]);
+            o.textContent = opt[1];
+            if (String(opt[0]) === String(selectedVal)) o.selected = true;
+            sel.appendChild(o);
+        });
+        col.appendChild(lbl);
+        col.appendChild(sel);
+        return col;
+    }
+
+    function buildInputField(labelText, val, fieldKey, placeholder, colClass) {
+        var col = document.createElement('div');
+        col.className = colClass || 'col-sm-6';
+        var lbl = document.createElement('label');
+        lbl.className = 'form-label mb-1 fw-semibold';
+        lbl.style.fontSize = '0.72rem';
+        lbl.textContent = labelText;
+        var inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'form-control form-control-sm';
+        inp.setAttribute('data-field', fieldKey);
+        inp.value = val || '';
+        if (placeholder) inp.placeholder = placeholder;
+        col.appendChild(lbl);
+        col.appendChild(inp);
+        return col;
+    }
+
+    function buildWorkspaceActionCard(action) {
+        var fields = action.fields || {};
+        var etype = action.entity_type;
+        var label = action.label || etype;
+
+        var card = document.createElement('div');
+        card.className = 'p-3 rounded border bg-white mt-2 mb-2';
+
+        var hdr = document.createElement('div');
+        hdr.className = 'fw-semibold text-primary mb-2';
+        hdr.innerHTML = '<i class="bi bi-lightning-charge"></i> Action Preview: Create ' + escapeHtml(label);
+        card.appendChild(hdr);
+
+        var row = document.createElement('div');
+        row.className = 'row g-2 mb-2';
+
+        if (etype === 'asset') {
+            row.appendChild(buildInputField('Asset Name', fields.name, 'name', 'e.g. Test Asset', 'col-sm-6'));
+            row.appendChild(buildInputField('IP Address (optional)', fields.ip_address, 'ip_address', 'e.g. 10.0.10.25', 'col-sm-6'));
+            row.appendChild(buildSelectField('Asset Type', [
+                ['hardware', 'Hardware'], ['software', 'Software'], ['data', 'Data'], ['network', 'Network'], ['service', 'Service']
+            ], fields.asset_type || 'hardware', 'asset_type'));
+            row.appendChild(buildSelectField('Environment', [
+                ['test', 'Test'], ['production', 'Production'], ['staging', 'Staging'], ['development', 'Development'], ['dr', 'Disaster Recovery']
+            ], fields.environment || 'test', 'environment'));
+            row.appendChild(buildSelectField('Criticality', [
+                ['1', 'Low'], ['2', 'Medium'], ['3', 'High'], ['4', 'Critical']
+            ], String(fields.criticality || 2), 'criticality'));
+        } else if (etype === 'risk') {
+            row.appendChild(buildInputField('Risk Title', fields.title, 'title', '', 'col-sm-12'));
+            row.appendChild(buildSelectField('Likelihood', [['1','1 - Rare'],['2','2 - Unlikely'],['3','3 - Possible'],['4','4 - Likely'],['5','5 - Almost Certain']], String(fields.likelihood || 3), 'likelihood'));
+            row.appendChild(buildSelectField('Impact', [['1','1 - Negligible'],['2','2 - Minor'],['3','3 - Moderate'],['4','4 - Major'],['5','5 - Catastrophic']], String(fields.impact || 3), 'impact'));
+            row.appendChild(buildSelectField('Treatment', [['mitigate','Mitigate'],['accept','Accept'],['transfer','Transfer'],['avoid','Avoid']], fields.treatment_strategy || 'mitigate', 'treatment_strategy'));
+        } else if (etype === 'ticket') {
+            row.appendChild(buildInputField('Ticket Title', fields.title, 'title', '', 'col-sm-8'));
+            row.appendChild(buildSelectField('Priority', [['1','Low'],['2','Medium'],['3','High'],['4','Critical']], String(fields.priority || 2), 'priority'));
+        } else if (etype === 'vendor') {
+            row.appendChild(buildInputField('Vendor Name', fields.name, 'name', '', 'col-sm-6'));
+            row.appendChild(buildSelectField('Service Type', [['saas','SaaS'],['cloud','Cloud'],['managed','Managed Services'],['consulting','Consulting'],['hardware','Hardware'],['other','Other']], fields.service || 'saas', 'service'));
+            row.appendChild(buildSelectField('Criticality Tier', [['1','Tier 1 - Critical'],['2','Tier 2 - Important'],['3','Tier 3 - Standard']], String(fields.tier || 3), 'tier'));
+        } else if (etype === 'incident') {
+            row.appendChild(buildInputField('Incident Title', fields.title, 'title', '', 'col-sm-6'));
+            row.appendChild(buildSelectField('Severity', [['low','Low'],['medium','Medium'],['high','High'],['critical','Critical']], fields.severity || 'medium', 'severity'));
+            row.appendChild(buildSelectField('Incident Type', [['data_breach','Data Breach'],['unauthorized_access','Unauthorised Access'],['malware','Malware'],['phishing','Phishing'],['ransomware','Ransomware'],['ddos','DDoS'],['other','Other']], fields.incident_type || 'other', 'incident_type'));
+        } else if (etype === 'control') {
+            row.appendChild(buildInputField('Control Name', fields.name, 'name', '', 'col-sm-6'));
+            row.appendChild(buildInputField('Code (optional)', fields.code, 'code', 'Auto CTL-AI-XXXX', 'col-sm-3'));
+            row.appendChild(buildSelectField('Control Type', [['preventive','Preventive'],['detective','Detective'],['corrective','Corrective']], fields.control_type || 'preventive', 'control_type'));
+        } else {
+            row.appendChild(buildInputField('Policy Title', fields.title, 'title', '', 'col-sm-8'));
+            row.appendChild(buildInputField('Code (optional)', fields.code, 'code', 'Auto POL-AI-XXXX', 'col-sm-4'));
+        }
+        card.appendChild(row);
+
+        var btnBar = document.createElement('div');
+        btnBar.className = 'd-flex flex-wrap align-items-center gap-2';
+        var execBtn = document.createElement('button');
+        execBtn.type = 'button';
+        execBtn.className = 'btn btn-sm btn-primary';
+        execBtn.innerHTML = '<i class="bi bi-check2-circle"></i> Create ' + escapeHtml(label);
+
+        execBtn.addEventListener('click', function () {
+            execBtn.disabled = true;
+            execBtn.textContent = 'Creating...';
+            var payload = {entity_type: etype, description: fields.description || ''};
+            card.querySelectorAll('[data-field]').forEach(function (el) {
+                payload[el.getAttribute('data-field')] = el.value;
+            });
+            var params = new URLSearchParams(payload);
+            fetch('{% url "ai_assistant:execute_action" %}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-CSRFToken': csrfToken
+                },
+                body: params.toString()
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (res.ok) {
+                    execBtn.className = 'btn btn-sm btn-success';
+                    execBtn.innerHTML = '<i class="bi bi-check2"></i> Created ' + escapeHtml(res.ref || '');
+                    var viewLink = document.createElement('a');
+                    viewLink.href = res.detail_url;
+                    viewLink.className = 'btn btn-sm btn-outline-dark';
+                    viewLink.textContent = 'View ' + label + ' ->';
+                    btnBar.appendChild(viewLink);
+                    updateLiveContext(res.grc_context);
+                } else {
+                    execBtn.disabled = false;
+                    execBtn.textContent = res.error || 'Failed to create';
+                }
+            })
+            .catch(function () {
+                execBtn.disabled = false;
+                execBtn.textContent = 'Network error';
+            });
+        });
+
+        btnBar.appendChild(execBtn);
+        card.appendChild(btnBar);
+        return card;
+    }
+
     function appendUserBubble(text) {
         var wrap = document.createElement('div');
         wrap.className = 'mb-3 d-flex justify-content-end';
@@ -332,6 +499,10 @@
             wrap.innerHTML = html;
         }
 
+        if (payload.workspace_action) {
+            wrap.appendChild(buildWorkspaceActionCard(payload.workspace_action));
+        }
+
         if (payload.citations && payload.citations.length) {
             var citWrap = document.createElement('div');
             citWrap.className = 'mt-2 pt-2 border-top';
@@ -372,6 +543,7 @@
             if (res.ok && res.data) {
                 history.push({role: 'user', content: clean});
                 history.push({role: 'assistant', content: res.data.reply || ''});
+                updateLiveContext(res.grc_context);
                 appendAssistantBubble(res.data);
             } else {
                 appendAssistantBubble({reply: res.error || 'AI service returned an error.', intent: 'error'});
@@ -392,6 +564,15 @@
             var val = chatInput.value;
             chatInput.value = '';
             sendMessage(val);
+        });
+    }
+
+    if (chatInput && chatForm) {
+        chatInput.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                chatForm.dispatchEvent(new Event('submit', {cancelable: true}));
+            }
         });
     }
 

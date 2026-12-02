@@ -2,21 +2,29 @@
 from __future__ import annotations
 
 import json
+import secrets
 
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.validators import validate_ipv46_address
 from django.http import JsonResponse
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.views.generic import TemplateView
 
+from assets.models import Asset, AssetCategory
+from controls.models import Control
 from core.audit_log import record_audit_event
 from core.input_validation import InvalidInput, boolean, choice, integer, text
 from core.models import Department
+from incidents.models import Incident
+from policies.models import Policy
 from risks.models import Risk, RiskCategory
 from risks.services import recalculate_risk
+from tickets.models import Ticket
+from vendors.models import Vendor
 
 from .client import ai_chat, ai_evaluate_risk, ai_health, ai_policies, ai_reload_kb
 from .context_builder import build_tenant_grc_context
@@ -26,6 +34,11 @@ PRESET_PROMPTS = [
         'title': 'Organization Posture Summary',
         'category': 'Live GRC Metrics',
         'prompt': 'Summarize our current security posture, open vulnerabilities, and active risks.',
+    },
+    {
+        'title': 'Add a Test Asset',
+        'category': 'Workspace Action (1-Click)',
+        'prompt': 'Add a test asset named Web Server Test-01 in test environment',
     },
     {
         'title': 'SQL Injection & Customer PII Triage',
@@ -195,6 +208,269 @@ def ai_stage_risk_view(request):
         'risk_id': risk.pk,
         'title': risk.title,
         'risk_url': reverse('risks:detail', kwargs={'pk': risk.pk}),
+    })
+
+
+@login_required
+@require_POST
+def ai_execute_action_view(request):
+    """Execute a confirmed AI-prepared tenant-scoped GRC creation action."""
+    try:
+        entity_type = choice(
+            request.POST.get('entity_type', ''),
+            {'asset', 'risk', 'ticket', 'vendor', 'incident', 'control', 'policy'},
+            'entity_type',
+        )
+    except InvalidInput as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+
+    active_org = getattr(request, 'organization', None)
+    dept = _resolve_risk_department(request.user, active_org)
+    if dept is None:
+        return JsonResponse(
+            {'ok': False, 'error': 'No target department available for your account.'},
+            status=400,
+        )
+    target_org = active_org or dept.organization
+
+    try:
+        if entity_type == 'asset':
+            name = text(request.POST.get('name', ''), 'name', 200, allow_blank=False, strip=True)
+            asset_type = choice(
+                request.POST.get('asset_type', 'hardware'),
+                {k for k, _ in Asset.ASSET_TYPE_CHOICES},
+                'asset_type',
+                default='hardware',
+            )
+            environment = choice(
+                request.POST.get('environment', 'test'),
+                {k for k, _ in Asset.ENVIRONMENT_CHOICES},
+                'environment',
+                default='test',
+            )
+            criticality = integer(request.POST.get('criticality', '2'), 'criticality', minimum=1, maximum=4)
+            ip_raw = text(request.POST.get('ip_address', ''), 'ip_address', 64, allow_blank=True, strip=True)
+            ip_val = None
+            if ip_raw:
+                try:
+                    validate_ipv46_address(ip_raw)
+                    ip_val = ip_raw
+                except ValidationError:
+                    return JsonResponse({'ok': False, 'error': 'Invalid IPv4/IPv6 address.'}, status=400)
+            hostname = text(request.POST.get('hostname', ''), 'hostname', 200, allow_blank=True, strip=True)
+            description = text(request.POST.get('description', ''), 'description', 2000, allow_blank=True, strip=True)
+            category, _ = AssetCategory.objects.get_or_create(
+                name='General',
+                defaults={'description': 'General organizational assets'},
+            )
+            obj = Asset.objects.create(
+                name=name,
+                hostname=hostname,
+                ip_address=ip_val,
+                asset_type=asset_type,
+                environment=environment,
+                criticality=criticality,
+                description=description,
+                category=category,
+                owner_dept=dept,
+                organization=target_org,
+                owner_user=request.user,
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            ref = obj.asset_id or f'AST-{obj.pk}'
+            display_title = obj.name
+            detail_url = reverse('assets:detail', kwargs={'pk': obj.pk})
+            app_label, model_name, model_label = 'assets', 'asset', 'Asset'
+
+        elif entity_type == 'risk':
+            title = text(request.POST.get('title', ''), 'title', 300, allow_blank=False, strip=True)
+            description = text(request.POST.get('description', ''), 'description', 4000, allow_blank=True, strip=True)
+            likelihood = integer(request.POST.get('likelihood', '3'), 'likelihood', minimum=1, maximum=5)
+            impact = integer(request.POST.get('impact', '3'), 'impact', minimum=1, maximum=5)
+            treatment = choice(
+                request.POST.get('treatment_strategy', 'mitigate'),
+                {k for k, _ in Risk.TREATMENT_CHOICES},
+                'treatment_strategy',
+                default='mitigate',
+            )
+            category, _ = RiskCategory.objects.get_or_create(
+                name='Information Security',
+                defaults={'description': 'Security risks staged via AI Co-Pilot or scanners'},
+            )
+            obj = Risk.objects.create(
+                title=title,
+                description=description,
+                category=category,
+                owner_dept=dept,
+                organization=target_org,
+                owner_user=request.user,
+                likelihood=likelihood,
+                impact=impact,
+                treatment_strategy=treatment,
+                status='identified',
+                identified_date=timezone.localdate(),
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            recalculate_risk(obj)
+            ref = f'RSK-{obj.pk:04d}'
+            display_title = obj.title
+            detail_url = reverse('risks:detail', kwargs={'pk': obj.pk})
+            app_label, model_name, model_label = 'risks', 'risk', 'Risk'
+
+        elif entity_type == 'ticket':
+            title = text(request.POST.get('title', ''), 'title', 300, allow_blank=False, strip=True)
+            description = text(request.POST.get('description', ''), 'description', 4000, allow_blank=True, strip=True)
+            priority = integer(request.POST.get('priority', '2'), 'priority', minimum=1, maximum=4)
+            obj = Ticket.objects.create(
+                title=title,
+                description=description,
+                source='manual',
+                priority=priority,
+                status='open',
+                owner_dept=dept,
+                organization=target_org,
+                assigned_by=request.user,
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            ref = obj.ticket_id or f'TKT-{obj.pk}'
+            display_title = obj.title
+            detail_url = reverse('tickets:detail', kwargs={'pk': obj.pk})
+            app_label, model_name, model_label = 'tickets', 'ticket', 'Ticket'
+
+        elif entity_type == 'vendor':
+            name = text(request.POST.get('name', ''), 'name', 200, allow_blank=False, strip=True)
+            service = choice(
+                request.POST.get('service', 'saas'),
+                {k for k, _ in Vendor.SERVICE_CHOICES},
+                'service',
+                default='saas',
+            )
+            tier = integer(request.POST.get('tier', '3'), 'tier', minimum=1, maximum=3)
+            description = text(request.POST.get('description', ''), 'description', 2000, allow_blank=True, strip=True)
+            obj = Vendor.objects.create(
+                name=name,
+                service=service,
+                tier=tier,
+                description=description,
+                owner_dept=dept,
+                organization=target_org,
+                owner_user=request.user,
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            ref = obj.vendor_id or f'VEN-{obj.pk}'
+            display_title = obj.name
+            detail_url = reverse('vendors:detail', kwargs={'pk': obj.pk})
+            app_label, model_name, model_label = 'vendors', 'vendor', 'Vendor'
+
+        elif entity_type == 'incident':
+            title = text(request.POST.get('title', ''), 'title', 200, allow_blank=False, strip=True)
+            description = text(request.POST.get('description', ''), 'description', 4000, allow_blank=True, strip=True)
+            severity = choice(
+                request.POST.get('severity', 'medium'),
+                {k for k, _ in Incident.SEVERITY_CHOICES},
+                'severity',
+                default='medium',
+            )
+            incident_type = choice(
+                request.POST.get('incident_type', 'other'),
+                {k for k, _ in Incident.TYPE_CHOICES},
+                'incident_type',
+                default='other',
+            )
+            obj = Incident.objects.create(
+                title=title,
+                description=description or f'Logged via AI Co-Pilot: {title}',
+                severity=severity,
+                incident_type=incident_type,
+                owner_dept=dept,
+                organization=target_org,
+                handler=request.user,
+                detected_at=timezone.now(),
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            ref = obj.reference
+            display_title = obj.title
+            detail_url = reverse('incidents:detail', kwargs={'pk': obj.pk})
+            app_label, model_name, model_label = 'incidents', 'incident', 'Incident'
+
+        elif entity_type == 'control':
+            name = text(request.POST.get('name', ''), 'name', 300, allow_blank=False, strip=True)
+            code = text(request.POST.get('code', ''), 'code', 50, allow_blank=True, strip=True)
+            if not code:
+                code = f'CTL-AI-{secrets.token_hex(2).upper()}'
+            control_type = choice(
+                request.POST.get('control_type', 'preventive'),
+                {k for k, _ in Control.TYPE_CHOICES},
+                'control_type',
+                default='preventive',
+            )
+            description = text(request.POST.get('description', ''), 'description', 2000, allow_blank=True, strip=True)
+            obj = Control.objects.create(
+                name=name,
+                code=code,
+                control_type=control_type,
+                description=description,
+                owner_dept=dept,
+                organization=target_org,
+                owner_user=request.user,
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            ref = obj.code
+            display_title = obj.name
+            detail_url = reverse('controls:detail', kwargs={'pk': obj.pk})
+            app_label, model_name, model_label = 'controls', 'control', 'Control'
+
+        else:  # policy
+            title = text(request.POST.get('title', ''), 'title', 300, allow_blank=False, strip=True)
+            code = text(request.POST.get('code', ''), 'code', 50, allow_blank=True, strip=True)
+            if not code:
+                code = f'POL-AI-{secrets.token_hex(2).upper()}'
+            description = text(request.POST.get('description', ''), 'description', 2000, allow_blank=True, strip=True)
+            obj = Policy.objects.create(
+                title=title,
+                code=code,
+                description=description,
+                owner_dept=dept,
+                organization=target_org,
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            ref = obj.code
+            display_title = obj.title
+            detail_url = reverse('policies:detail', kwargs={'pk': obj.pk})
+            app_label, model_name, model_label = 'policies', 'policy', 'Policy'
+    except InvalidInput as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+
+    record_audit_event(
+        action='created',
+        actor=request.user,
+        app_label=app_label,
+        model_name=model_name,
+        model_label=model_label,
+        object_id=str(obj.pk),
+        object_repr=display_title,
+        record_department=dept.name,
+        organization=target_org,
+        summary=f'{request.user.username} created {model_label} "{display_title}" ({ref}) via AI Co-Pilot.',
+        request=request,
+    )
+
+    updated_ctx = build_tenant_grc_context(request.user, organization=active_org)
+    return JsonResponse({
+        'ok': True,
+        'entity_type': entity_type,
+        'id': obj.pk,
+        'ref': ref,
+        'title': display_title,
+        'detail_url': detail_url,
+        'grc_context': updated_ctx,
     })
 
 
