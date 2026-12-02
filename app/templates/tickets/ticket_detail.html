@@ -113,7 +113,7 @@
                         {% csrf_token %}
                         <select name="assigned_to" class="form-select form-select-sm mb-2">
                             <option value="">— Choose user —</option>
-                            {% for u in ticket.owner_dept.users.all %}
+                            {% for u in assignable_users %}
                                 <option value="{{ u.pk }}" {% if ticket.assigned_to_id == u.pk %}selected{% endif %}>{{ u.username }}</option>
                             {% endfor %}
                         </select>

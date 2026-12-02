@@ -50,14 +50,14 @@ class TicketForm(forms.ModelForm):
             'due_date':    'Optional. Defaults to the priority SLA (7/14/30/60 days).',
         }
 
-    def __init__(self, *args, user=None, **kwargs):
+    def __init__(self, *args, user=None, organization=None, **kwargs):
         super().__init__(*args, **kwargs)
         from assets.models import Asset
         from controls.models import Control
         from policies.models import Policy
         from risks.models import Risk
 
-        from core.mixins import scope_queryset
+        from core.mixins import exclude_anonymous_user_from_form, scope_queryset
 
         self._link_models = {
             'link_asset': Asset,
@@ -67,12 +67,24 @@ class TicketForm(forms.ModelForm):
         }
 
         # Scope every picker to what the user may actually see, so the
-        # dropdowns stay short and never leak another department's records.
+        # dropdowns stay short and never leak another tenant/department's records.
         for field, model in self._link_models.items():
             qs = model.objects.all().order_by('pk')
             if user is not None and user.is_authenticated:
-                qs = scope_queryset(qs, user)
+                qs = scope_queryset(qs, user, organization=organization)
+            else:
+                qs = qs.none()
             self.fields[field].queryset = qs
+
+        if user is not None and user.is_authenticated:
+            exclude_anonymous_user_from_form(self, user=user, organization=organization)
+        else:
+            from core.models import Department, User
+            self.fields['owner_dept'].queryset = Department.objects.none()
+            self.fields['assigned_to'].queryset = User.objects.none()
+
+        self.fields['owner_dept'].queryset = self.fields['owner_dept'].queryset.order_by('name')
+        self.fields['assigned_to'].queryset = self.fields['assigned_to'].queryset.order_by('username')
 
         # Pre-select the existing link when editing.
         if self.instance and self.instance.pk and self.instance.object_id and self.instance.content_type_id:

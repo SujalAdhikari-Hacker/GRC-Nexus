@@ -96,14 +96,20 @@ class ControlTestForm(forms.ModelForm):
             'procedure_notes': forms.Textarea(attrs={'rows': 4}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, organization=None, **kwargs):
         super().__init__(*args, **kwargs)
+        from core.mixins import exclude_anonymous_user_from_form
         from core.models import real_users
+        from core.tenancy import resolve_user_active_organization
+
         # Who performed the test must be a real, active user.
         self.fields['tester'].queryset = (
             real_users(self.fields['tester'].queryset).filter(is_active=True).order_by('username')
         )
         self.fields['tester'].required = False
+        active_org = resolve_user_active_organization(user, organization=organization)
+        if user is not None or active_org is not None:
+            exclude_anonymous_user_from_form(self, user=user, organization=active_org)
 
 
 # ============================================================

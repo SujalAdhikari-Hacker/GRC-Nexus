@@ -322,11 +322,13 @@ def user_can_change(user, obj, field='owner_dept'):
     return user_has_object_perm(user, obj, perms=('change',))
 
 
-def exclude_anonymous_user_from_form(form, user=None):
+def exclude_anonymous_user_from_form(form, user=None, organization=None):
     """Strip AnonymousUser and scope User/Department/org-owned pickers."""
-    from .models import Department, OrganizationMember, User, real_users
+    from .models import Department, User, real_users
+    from .tenancy import organization_user_ids, resolve_user_active_organization
 
-    active_org = _active_org_for_user(user) if (user is not None and getattr(user, 'is_authenticated', False)) else None
+    is_auth = user is not None and getattr(user, 'is_authenticated', False)
+    active_org = resolve_user_active_organization(user, organization=organization) if is_auth else organization
 
     for name, field in form.fields.items():
         if not (isinstance(field, forms.ModelChoiceField) and field.queryset is not None):
@@ -356,20 +358,14 @@ def exclude_anonymous_user_from_form(form, user=None):
                     approver_q |= Q(pk__in=current_pks)
                 qs = qs.filter(approver_q)
             if active_org is not None:
-                member_ids = list(
-                    OrganizationMember.objects.filter(organization=active_org).values_list('user_id', flat=True)
-                )
-                if active_org.created_by_auditor_id:
-                    member_ids.append(active_org.created_by_auditor_id)
+                member_ids = organization_user_ids(active_org)
                 org_q = Q(pk__in=member_ids)
                 if current_pks:
                     org_q |= Q(pk__in=current_pks)
                 qs = qs.filter(org_q)
-            elif (
-                user is not None
-                and getattr(user, 'is_authenticated', False)
-                and not user.is_superuser
-            ):
+            elif is_auth and getattr(user, 'is_auditor', False):
+                qs = qs.filter(pk__in=current_pks) if current_pks else qs.none()
+            elif is_auth and not user.is_superuser:
                 dept_q = (
                     Q(department_id=user.department_id)
                     if getattr(user, 'department_id', None)
@@ -379,7 +375,7 @@ def exclude_anonymous_user_from_form(form, user=None):
                     dept_q |= Q(pk__in=current_pks)
                 qs = qs.filter(dept_q)
             field.queryset = qs
-        elif model is Department and user is not None and getattr(user, 'is_authenticated', False):
+        elif model is Department and is_auth:
             if active_org is not None:
                 dept_q = Q(organization=active_org)
                 if current_pks:
@@ -388,6 +384,8 @@ def exclude_anonymous_user_from_form(form, user=None):
                 if name in ('owner_dept', 'department') and not is_m2m and not current_pks:
                     default_dept = active_org.get_default_department()
                     field.initial = default_dept.pk
+            elif getattr(user, 'is_auditor', False):
+                field.queryset = field.queryset.filter(pk__in=current_pks) if current_pks else field.queryset.none()
             elif not user.is_superuser:
                 dept_q = (
                     Q(pk=user.department_id)
@@ -405,8 +403,7 @@ def exclude_anonymous_user_from_form(form, user=None):
                         field.disabled = True
         elif (
             (hasattr(model, 'owner_dept') or hasattr(model, 'organization'))
-            and user is not None
-            and getattr(user, 'is_authenticated', False)
+            and is_auth
             and (active_org is not None or not user.is_superuser)
         ):
             scoped = scope_queryset(field.queryset, user, organization=active_org)
@@ -533,8 +530,10 @@ class DepartmentPinnedMixin:
 
     def get_form(self, form_class=None):
         form = super().get_form(form_class)
-        user = getattr(getattr(self, 'request', None), 'user', None)
-        return exclude_anonymous_user_from_form(form, user=user)
+        req = getattr(self, 'request', None)
+        user = getattr(req, 'user', None)
+        org = getattr(req, 'organization', None)
+        return exclude_anonymous_user_from_form(form, user=user, organization=org)
 
     def get_object(self, queryset=None):
         obj = super().get_object(queryset=queryset)
@@ -546,12 +545,18 @@ class DepartmentPinnedMixin:
 
     def form_valid(self, form):
         user = self.request.user
-        active_org = _active_org_for_user(user)
+        active_org = _active_org_for_user(
+            user, organization=getattr(self.request, 'organization', None),
+        )
         if not getattr(user, 'is_superadmin', False):
             field = getattr(self, '_pinned_field', None)
             if field is not None:
                 if active_org is None:
                     setattr(form.instance, f'{field}_id', self._pinned_original_id)
+                else:
+                    current_dept = getattr(form.instance, field, None)
+                    if current_dept is not None and getattr(current_dept, 'organization_id', None) != active_org.pk:
+                        setattr(form.instance, f'{field}_id', self._pinned_original_id)
                 if hasattr(form.instance, 'organization_id') and self._pinned_org_id:
                     form.instance.organization_id = self._pinned_org_id
             else:
@@ -576,8 +581,10 @@ class DepartmentPinnedMixin:
                 (f for f in self.dept_fields if hasattr(form.instance, f'{f}_id')),
                 None,
             )
-            if field is not None and not getattr(form.instance, f'{field}_id', None):
-                setattr(form.instance, field, active_org.get_default_department())
+            if field is not None:
+                current_dept = getattr(form.instance, field, None)
+                if current_dept is None or getattr(current_dept, 'organization_id', None) != active_org.pk:
+                    setattr(form.instance, field, active_org.get_default_department())
         return super().form_valid(form)
 
 

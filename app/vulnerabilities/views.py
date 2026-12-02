@@ -159,6 +159,12 @@ class FindingUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
     context_object_name = 'finding'
     department_field = 'owner_dept'
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        kwargs['organization'] = getattr(self.request, 'organization', None)
+        return kwargs
+
     def form_valid(self, form):
         form.instance.updated_by = self.request.user
         response = super().form_valid(form)
@@ -430,13 +436,23 @@ class ManualVulnerabilityCreateView(LoginRequiredMixin, FormView):
         messages.success(self.request, f'Vulnerability logged: {vuln} on {finding.asset.asset_id}')
         return redirect('vulnerabilities:finding_detail', pk=finding.pk)
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        kwargs['organization'] = getattr(self.request, 'organization', None)
+        return kwargs
+
     def get_form(self, form_class=None):
         form = exclude_anonymous_user_from_form(
-            super().get_form(form_class), user=self.request.user,
+            super().get_form(form_class),
+            user=self.request.user,
+            organization=getattr(self.request, 'organization', None),
         )
         if not self.request.user.is_superuser and 'asset' in form.fields:
             form.fields['asset'].queryset = writable_queryset(
-                form.fields['asset'].queryset, self.request.user,
+                form.fields['asset'].queryset,
+                self.request.user,
+                organization=getattr(self.request, 'organization', None),
             )
         return form
 

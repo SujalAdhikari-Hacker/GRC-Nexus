@@ -13,7 +13,13 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div>
         <h5 class="mb-0">Roles &amp; Permissions (4-Tier Multi-Tenant RBAC)</h5>
-        <small class="text-muted">Platform-wide access control architecture across client organizations</small>
+        <small class="text-muted">
+            {% if active_org_scoped %}
+                User and group counts scoped to {{ active_org_scoped.name }}
+            {% else %}
+                Platform-wide access control architecture across client organizations
+            {% endif %}
+        </small>
     </div>
     {% if is_superadmin %}
     <a href="{% url 'core:platform_dashboard' %}" class="btn btn-sm btn-outline-dark">Manage Auditors &amp; Platform</a>

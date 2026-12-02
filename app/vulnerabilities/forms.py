@@ -58,14 +58,19 @@ class ManualVulnerabilityForm(forms.Form):
         widget=forms.Textarea(attrs={'rows': 2})
     )
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, organization=None, **kwargs):
         super().__init__(*args, **kwargs)
         from assets.models import Asset
+        from core.mixins import exclude_anonymous_user_from_form
         from core.models import Department, real_users
+        from core.tenancy import resolve_user_active_organization
 
         self.fields['asset'].queryset = Asset.objects.filter(is_active=True).order_by('asset_id')
         self.fields['assigned_to'].queryset = real_users().filter(is_active=True).order_by('username')
         self.fields['assigned_team'].queryset = Department.objects.all().order_by('name')
+        active_org = resolve_user_active_organization(user, organization=organization)
+        if user is not None or active_org is not None:
+            exclude_anonymous_user_from_form(self, user=user, organization=active_org)
 
     def clean(self):
         cleaned = super().clean()
@@ -201,10 +206,15 @@ class FindingUpdateForm(forms.ModelForm):
             'remediation_notes': forms.Textarea(attrs={'rows': 3, 'class': 'form-control'}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, organization=None, **kwargs):
         super().__init__(*args, **kwargs)
+        from core.mixins import exclude_anonymous_user_from_form
         from core.models import Department, real_users
+        from core.tenancy import resolve_user_active_organization
 
         self.fields['assigned_to'].queryset = real_users().filter(is_active=True).order_by('username')
         self.fields['assigned_team'].queryset = Department.objects.all().order_by('name')
+        active_org = resolve_user_active_organization(user, organization=organization)
+        if user is not None or active_org is not None:
+            exclude_anonymous_user_from_form(self, user=user, organization=active_org)
 

@@ -55,14 +55,13 @@ def _is_due(pref, now, force):
 
 
 def _digest_items(user):
-    """Unread, unresolved notifications visible to ``user``."""
-    query = Notification.objects.filter(is_read=False, is_cleared=False)
-    if not user.is_superuser:
-        from django.db.models import Q
-        condition = Q(recipient=user)
-        if user.department_id:
-            condition |= Q(owner_dept_id=user.department_id)
-        query = query.filter(condition)
+    """Unread, unresolved notifications strictly visible to ``user``."""
+    from core.tenancy import user_visible_notifications_queryset
+
+    query = user_visible_notifications_queryset(
+        user,
+        Notification.objects.filter(is_read=False, is_cleared=False),
+    )
 
     notes = list(query.order_by('-created_at')[:_MAX_ITEMS])
     items = [

@@ -125,8 +125,10 @@ class MyTicketsView(LoginRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
-        return Ticket.objects.filter(
-            assigned_to=self.request.user
+        return scope_queryset(
+            Ticket.objects.filter(assigned_to=self.request.user),
+            self.request.user,
+            organization=getattr(self.request, 'organization', None),
         ).select_related('owner_dept', 'assigned_by')
 
     def get_context_data(self, **kwargs):
@@ -174,6 +176,21 @@ class TicketDetailView(DepartmentScopedMixin, DetailView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        from core.models import real_users
+        from core.tenancy import organization_users_queryset
+
+        ticket_org = (
+            getattr(self.object, 'organization', None)
+            or getattr(getattr(self.object, 'owner_dept', None), 'organization', None)
+            or getattr(self.request, 'organization', None)
+        )
+        if ticket_org is not None:
+            assignable = organization_users_queryset(ticket_org).filter(is_active=True)
+        elif self.object.owner_dept_id:
+            assignable = real_users(self.object.owner_dept.users).filter(is_active=True)
+        else:
+            assignable = real_users().filter(is_active=False)
+        ctx['assignable_users'] = assignable.order_by('username')
         ctx['comments'] = self.object.comments.select_related('author').order_by('created_at')
         ctx['comment_form'] = TicketCommentForm()
         return ctx
@@ -190,18 +207,23 @@ class TicketCreateView(DepartmentCreateMixin, HODOrSuperuserMixin, CreateView):
 
     def get_initial(self):
         initial = super().get_initial()
-        if self.request.user.department_id:
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None:
+            initial['owner_dept'] = active_org.get_default_department()
+        elif self.request.user.department_id:
             initial['owner_dept'] = self.request.user.department
         return initial
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['user'] = self.request.user
+        kwargs['organization'] = getattr(self.request, 'organization', None)
         return kwargs
 
     def form_valid(self, form):
-        if not self.request.user.is_superuser:
-            form.instance.owner_dept = self.request.user.department
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None:
+            form.instance.organization = active_org
         form.instance.created_by = self.request.user
         form.instance.updated_by = self.request.user
         form.apply_link(form.instance)
@@ -222,6 +244,7 @@ class TicketUpdateView(DepartmentPinnedMixin, ChangeScopedMixin, UpdateView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['user'] = self.request.user
+        kwargs['organization'] = getattr(self.request, 'organization', None)
         return kwargs
 
     def form_valid(self, form):
@@ -262,8 +285,12 @@ def ticket_claim(request, pk):
 @login_required
 @require_POST
 def ticket_assign(request, pk):
-    """HOD/admin assigns a ticket to a specific user."""
-    if not (request.user.is_superuser or request.user.is_hod):
+    """HOD/Lead Auditor/admin assigns a ticket to a user within the same org/dept."""
+    if not (
+        getattr(request.user, 'is_superadmin', False)
+        or getattr(request.user, 'is_lead_auditor', False)
+        or request.user.is_hod
+    ):
         raise PermissionDenied
     ticket = _get_ticket_for_change_or_403(request, pk)
 
@@ -271,25 +298,27 @@ def ticket_assign(request, pk):
         request.POST.get('assigned_to'), 'assigned_to'
     )
     try:
-        assignee = User.objects.get(pk=user_id)
+        assignee = User.objects.get(pk=user_id, is_active=True)
     except User.DoesNotExist:
         messages.error(request, 'User not found.')
         return redirect('tickets:detail', pk=pk)
 
-    # A department head may only assign within their own department (and to
-    # themselves); only a superuser can cross department boundaries.
-    if not getattr(request.user, 'is_superadmin', False):
-        active_org = getattr(request, 'organization', None)
-        if active_org is not None:
-            from core.tenancy import user_can_access_organization
-            if not user_can_access_organization(assignee, active_org):
-                messages.error(request, 'You can only assign tickets within this client organization.')
-                return redirect('tickets:detail', pk=pk)
-        else:
-            dept_id = request.user.department_id
-            if assignee.department_id != dept_id:
-                messages.error(request, 'You can only assign tickets within your department.')
-                return redirect('tickets:detail', pk=pk)
+    target_org = (
+        getattr(ticket, 'organization', None)
+        or getattr(getattr(ticket, 'owner_dept', None), 'organization', None)
+        or getattr(request, 'organization', None)
+    )
+    if target_org is not None:
+        from core.tenancy import organization_user_ids
+
+        if assignee.pk not in organization_user_ids(target_org) and not getattr(assignee, 'is_superadmin', False):
+            messages.error(request, 'You can only assign tickets within this client organization.')
+            return redirect('tickets:detail', pk=pk)
+    elif not getattr(request.user, 'is_superadmin', False):
+        dept_id = request.user.department_id
+        if assignee.department_id != dept_id:
+            messages.error(request, 'You can only assign tickets within your department.')
+            return redirect('tickets:detail', pk=pk)
 
     ticket.assigned_to = assignee
     ticket.assigned_by = request.user

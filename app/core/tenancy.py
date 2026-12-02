@@ -145,3 +145,125 @@ def assign_organization(obj) -> None:
     if org is not None:
         obj.organization = org
 
+
+def resolve_user_active_organization(user, organization=None):
+    """Resolve explicit, context-bound, or Compliance-Officer-locked Organization."""
+    if organization is not None:
+        return organization
+    active = get_current_organization()
+    if active is not None:
+        return active
+    if user is not None and getattr(user, 'is_authenticated', False):
+        return get_default_organization_for_user(user)
+    return None
+
+
+def organization_user_ids(org) -> set[int]:
+    """Return user PKs belonging to ``org`` (memberships, creator, or org depts)."""
+    if org is None or getattr(org, 'pk', None) is None:
+        return set()
+    from core.models import OrganizationMember, real_users
+
+    member_ids = set(
+        OrganizationMember.objects.filter(organization=org).values_list('user_id', flat=True)
+    )
+    if getattr(org, 'created_by_auditor_id', None):
+        member_ids.add(org.created_by_auditor_id)
+    dept_user_ids = set(
+        real_users().filter(department__organization=org).values_list('pk', flat=True)
+    )
+    return member_ids | dept_user_ids
+
+
+def organization_users_queryset(org, queryset=None):
+    """Return real users scoped strictly to ``org``."""
+    from core.models import real_users
+
+    qs = real_users(queryset)
+    if org is None or getattr(org, 'pk', None) is None:
+        return qs.none()
+    ids = organization_user_ids(org)
+    if not ids:
+        return qs.none()
+    return qs.filter(pk__in=ids)
+
+
+def organization_departments_queryset(org):
+    """Return Departments belonging strictly to ``org``."""
+    from core.models import Department
+
+    if org is None or getattr(org, 'pk', None) is None:
+        return Department.objects.none()
+    return Department.objects.filter(organization=org).order_by('name')
+
+
+def sync_user_organization_membership(user, *, org=None, invited_by=None) -> None:
+    """Keep ``OrganizationMember`` aligned with ``user.department`` / active org."""
+    from core.models import OrganizationMember, User
+
+    if user is None or getattr(user, 'pk', None) is None or getattr(user, 'is_superadmin', False):
+        return
+
+    target_org = org or getattr(getattr(user, 'department', None), 'organization', None)
+    if target_org is None:
+        return
+
+    role_in_org = (
+        user.role
+        if getattr(user, 'role', '') in (
+            User.ROLE_LEAD_AUDITOR,
+            User.ROLE_AUDIT_ASSISTANT,
+            User.ROLE_COMPLIANCE_OFFICER,
+        )
+        else User.ROLE_COMPLIANCE_OFFICER
+    )
+    if user.is_compliance_officer:
+        OrganizationMember.objects.filter(user=user).exclude(organization=target_org).delete()
+
+    member, created = OrganizationMember.objects.get_or_create(
+        user=user,
+        organization=target_org,
+        defaults={'role_in_org': role_in_org, 'invited_by': invited_by},
+    )
+    if not created and member.role_in_org != role_in_org:
+        member.role_in_org = role_in_org
+        member.save(update_fields=['role_in_org'])
+
+
+def user_visible_notifications_queryset(user, queryset=None, *, organization=None):
+    """Single source of truth for Notification visibility across tenants & roles."""
+    from core.notifications import Notification
+
+    qs = queryset if queryset is not None else Notification.objects.all()
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return qs.none()
+
+    org = resolve_user_active_organization(user, organization=organization)
+    if org is not None:
+        if not user_can_access_organization(user, org):
+            return qs.none()
+        org_cond = Q(organization=org) | (
+            Q(organization__isnull=True) & Q(owner_dept__organization=org)
+        )
+        if getattr(user, 'is_superadmin', False):
+            return qs.filter(org_cond)
+        return qs.filter(org_cond & (Q(recipient__isnull=True) | Q(recipient=user)))
+
+    if getattr(user, 'is_superadmin', False):
+        return qs
+
+    if getattr(user, 'is_auditor', False):
+        acc_ids = list(get_accessible_organizations(user).values_list('pk', flat=True))
+        if not acc_ids:
+            return qs.filter(recipient=user)
+        acc_cond = Q(organization_id__in=acc_ids) | (
+            Q(organization__isnull=True) & Q(owner_dept__organization_id__in=acc_ids)
+        )
+        return qs.filter(acc_cond & (Q(recipient__isnull=True) | Q(recipient=user)))
+
+    # Legacy single-organization department scoping (no Organization objects linked)
+    cond = Q(recipient=user)
+    if getattr(user, 'department_id', None):
+        cond |= Q(owner_dept_id=user.department_id)
+    return qs.filter(cond)
+

@@ -15,20 +15,11 @@ from .notifications import Notification
 from .notification_registry import refresh_notifications_throttled
 
 
-def _scoped(qs, user):
-    """Limit notifications to what ``user`` may see.
+def _scoped(qs, user, organization=None):
+    """Limit notifications to what ``user`` may see within the active tenant."""
+    from .tenancy import user_visible_notifications_queryset
 
-    A user sees their department's notifications plus anything addressed to
-    them directly (a department-less user still sees their own targeted items).
-    """
-    from django.db.models import Q
-
-    if user.is_superuser:
-        return qs
-    cond = Q(recipient=user)
-    if user.department_id:
-        cond |= Q(owner_dept_id=user.department_id)
-    return qs.filter(cond)
+    return user_visible_notifications_queryset(user, qs, organization=organization)
 
 
 class NotificationListView(LoginRequiredMixin, ListView):
@@ -37,17 +28,29 @@ class NotificationListView(LoginRequiredMixin, ListView):
     context_object_name = 'notifications'
     paginate_by = 50
 
-    def get_queryset(self):
-        user = self.request.user
-        # Lazy clear first — mark fixed notifications as cleared. Throttled so
-        # it does not run a second time in the context processors for this
-        # same request.
-        refresh_notifications_throttled(
-            dept=user.department,
-            is_super=user.is_superuser,
+    def _active_org(self):
+        from .tenancy import resolve_user_active_organization
+
+        return resolve_user_active_organization(
+            self.request.user, organization=getattr(self.request, 'organization', None)
         )
 
-        qs = _scoped(Notification.objects.filter(is_cleared=False), user)
+    def get_queryset(self):
+        from .tenancy import get_accessible_organizations
+
+        user = self.request.user
+        org = self._active_org()
+        if org is not None:
+            refresh_notifications_throttled(organization=org)
+        elif getattr(user, 'is_auditor', False):
+            refresh_notifications_throttled(organizations=list(get_accessible_organizations(user)))
+        else:
+            refresh_notifications_throttled(
+                dept=user.department,
+                is_super=bool(user.is_superuser),
+            )
+
+        qs = _scoped(Notification.objects.filter(is_cleared=False), user, organization=org)
 
         # Filter by kind if requested
         kind = choice(
@@ -73,8 +76,9 @@ class NotificationListView(LoginRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         user = self.request.user
+        org = self._active_org()
 
-        base = _scoped(Notification.objects.filter(is_cleared=False), user)
+        base = _scoped(Notification.objects.filter(is_cleared=False), user, organization=org)
 
         ctx['unread_count'] = base.filter(is_read=False).count()
         ctx['total_count'] = base.count()
@@ -91,8 +95,8 @@ class NotificationListView(LoginRequiredMixin, ListView):
 @login_required
 def notification_dismiss(request, pk):
     n = get_object_or_404(Notification, pk=pk)
-    user = request.user
-    if not user.is_superuser and n.recipient_id != user.pk and n.owner_dept_id != user.department_id:
+    org = getattr(request, 'organization', None)
+    if not _scoped(Notification.objects.filter(pk=n.pk), request.user, organization=org).exists():
         messages.error(request, 'Not allowed.')
         return redirect('core:notifications')
     n.mark_cleared()
@@ -104,8 +108,8 @@ def notification_dismiss(request, pk):
 @login_required
 def notification_mark_read(request, pk):
     n = get_object_or_404(Notification, pk=pk)
-    user = request.user
-    if not user.is_superuser and n.recipient_id != user.pk and n.owner_dept_id != user.department_id:
+    org = getattr(request, 'organization', None)
+    if not _scoped(Notification.objects.filter(pk=n.pk), request.user, organization=org).exists():
         messages.error(request, 'Not allowed.')
         return redirect('core:notifications')
     n.mark_read()
@@ -116,7 +120,8 @@ def notification_mark_read(request, pk):
 @login_required
 def notification_mark_all_read(request):
     user = request.user
-    qs = _scoped(Notification.objects.filter(is_cleared=False, is_read=False), user)
+    org = getattr(request, 'organization', None)
+    qs = _scoped(Notification.objects.filter(is_cleared=False, is_read=False), user, organization=org)
     count = qs.update(is_read=True, read_at=timezone.now())
     messages.success(request, f'{count} notification(s) marked as read.')
     return redirect('core:notifications')
@@ -125,17 +130,24 @@ def notification_mark_all_read(request):
 class NotificationComposeView(HODOrSuperuserMixin, View):
     """Send a notification to departments or individual people.
 
-    Superusers may address every department; a HOD is limited to their own
-    department and to people inside it. The form scopes both querysets, so the
-    limit is enforced before anything is written.
+    Superusers and Lead Auditors within an active organization may address any
+    department or member in that organization; a department HOD is limited to
+    their own department and people inside it.
     """
 
     template_name = 'core/notification_compose.html'
 
-    def _render(self, request, form):
+    def _active_org(self, request):
+        from .tenancy import resolve_user_active_organization
+
+        return resolve_user_active_organization(
+            request.user, organization=getattr(request, 'organization', None)
+        )
+
+    def _render(self, request, form, org=None):
         return render(request, self.template_name, {
             'form': form,
-            'is_superuser': request.user.is_superuser,
+            'is_superuser': bool(request.user.is_superuser or (org is not None and request.user.is_lead_auditor)),
             'own_department': request.user.department,
             # Keeps the matching picker open when a submission fails, even
             # before the page's script runs.
@@ -144,27 +156,30 @@ class NotificationComposeView(HODOrSuperuserMixin, View):
 
     def get(self, request):
         user = request.user
-        if not user.is_superuser and not user.department_id:
+        org = self._active_org(request)
+        if not user.is_superuser and not (org is not None and user.is_lead_auditor) and not user.department_id:
             messages.error(
                 request,
                 'Your account has no department, so there is nobody to notify. '
                 'Ask an administrator to assign you to one.',
             )
             return redirect('core:notifications')
-        return self._render(request, NotificationComposeForm(user=user))
+        return self._render(request, NotificationComposeForm(user=user, organization=org), org=org)
 
     def post(self, request):
         user = request.user
-        form = NotificationComposeForm(request.POST, user=user)
+        org = self._active_org(request)
+        form = NotificationComposeForm(request.POST, user=user, organization=org)
         if not form.is_valid():
             messages.error(request, 'Please fix the errors below.')
-            return self._render(request, form)
+            return self._render(request, form, org=org)
 
         payload = form.targets()
         created = send_announcement(
             user,
             title=form.cleaned_data['title'],
             body=form.cleaned_data.get('body', ''),
+            organization=org,
             **payload,
         )
 

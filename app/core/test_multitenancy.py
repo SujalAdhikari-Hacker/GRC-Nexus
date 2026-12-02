@@ -355,3 +355,206 @@ class MultiTenantPlatformTests(TestCase):
         hist = self.client.get(reverse('core:history'), {'org': self.org_a.pk})
         self.assertEqual(hist.status_code, 200)
         self.assertTrue(AuditLog.objects.filter(organization=self.org_a).exists())
+
+    def test_notifications_pending_counters_and_digest_strict_tenant_isolation(self):
+        from core.announcements import AUDIENCE_ALL, AUDIENCE_USERS, send_announcement
+        from core.email_config import _recipients
+        from core.management.commands.send_email_digest import _digest_items
+        from core.notification_forms import NotificationComposeForm
+        from core.notifications import Notification, create_notification
+        from core.tenancy import reset_current_organization, set_current_organization
+
+        n_a = create_notification(
+            'asset_needs_owner', 'Alpha Asset Unowned', '/assets/',
+            owner_dept=self.dept_a, organization=self.org_a,
+        )
+        n_b = create_notification(
+            'asset_needs_owner', 'Beta Asset Unowned', '/assets/',
+            owner_dept=self.dept_b, organization=self.org_b,
+        )
+        dm_b = Notification.objects.create(
+            kind='announcement', title='Beta Private Ping',
+            organization=self.org_b, recipient=self.officer_b,
+        )
+
+        # Compliance Officer A only sees Org A notifications; cannot read/dismiss Org B
+        self.client.force_login(self.officer_a)
+        resp_a = self.client.get(reverse('core:notifications'))
+        self.assertEqual(resp_a.status_code, 200)
+        self.assertContains(resp_a, 'Alpha Asset Unowned')
+        self.assertNotContains(resp_a, 'Beta Asset Unowned')
+        self.assertNotContains(resp_a, 'Beta Private Ping')
+        self.assertEqual(resp_a.context['pending_assets']['count'], 1)
+
+        self.client.post(reverse('core:notification_dismiss', args=[n_b.pk]))
+        n_b.refresh_from_db()
+        self.assertFalse(n_b.is_cleared)
+
+        # Superadmin inside Org A only sees Org A notifications & Org A pending counts
+        self.client.force_login(self.superadmin)
+        self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk})
+        sup_notifs = self.client.get(reverse('core:notifications'))
+        self.assertContains(sup_notifs, 'Alpha Asset Unowned')
+        self.assertNotContains(sup_notifs, 'Beta Asset Unowned')
+        self.assertEqual(sup_notifs.context['pending_assets']['count'], 1)
+        org_ids = {n.organization_id for n in sup_notifs.context['notifications']}
+        self.assertEqual(org_ids, {self.org_a.pk})
+        self.assertEqual(
+            sup_notifs.context['unread_notification_count'],
+            sup_notifs.context['unread_count'],
+        )
+
+        # Lead Auditor composing announcement inside Org A targets ONLY Org A depts & users
+        self.client.force_login(self.lead_auditor)
+        self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk})
+        form = NotificationComposeForm(user=self.lead_auditor, organization=self.org_a)
+        dept_pks = set(form.fields['departments'].queryset.values_list('pk', flat=True))
+        user_pks = set(form.fields['users'].queryset.values_list('pk', flat=True))
+        self.assertIn(self.dept_a.pk, dept_pks)
+        self.assertNotIn(self.dept_b.pk, dept_pks)
+        self.assertIn(self.officer_a.pk, user_pks)
+        self.assertNotIn(self.officer_b.pk, user_pks)
+
+        sent_org_a = send_announcement(
+            self.lead_auditor, 'Alpha Maintenance', audience=AUDIENCE_ALL, organization=self.org_a,
+        )
+        self.assertEqual(len(sent_org_a), 1)
+        self.assertEqual(sent_org_a[0].organization_id, self.org_a.pk)
+
+        # Direct-user announcement rejects cross-org recipient silently
+        cross = send_announcement(
+            self.lead_auditor, 'Leak Attempt', audience=AUDIENCE_USERS,
+            users=[self.officer_b], organization=self.org_a,
+        )
+        self.assertEqual(cross, [])
+
+        # Immediate email _recipients stays within Org A (never picks superuser or Org B)
+        recips_a = _recipients(n_a)
+        recip_ids = {u.pk for u in recips_a}
+        self.assertIn(self.officer_a.pk, recip_ids)
+        self.assertNotIn(self.officer_b.pk, recip_ids)
+        self.assertNotIn(self.superadmin.pk, recip_ids)
+
+        # Email digest items strictly exclude Org B alerts for Officer A & Assistant
+        token = set_current_organization(None)
+        try:
+            items_off_a, _ = _digest_items(self.officer_a)
+            titles_off_a = {i['title'] for i in items_off_a}
+            self.assertIn('Alpha Asset Unowned', titles_off_a)
+            self.assertNotIn('Beta Asset Unowned', titles_off_a)
+            self.assertNotIn('Beta Private Ping', titles_off_a)
+
+            items_asst, _ = _digest_items(self.assistant)
+            titles_asst = {i['title'] for i in items_asst}
+            self.assertNotIn('Beta Asset Unowned', titles_asst)
+        finally:
+            reset_current_organization(token)
+
+    def test_tickets_and_form_pickers_isolated_across_organizations(self):
+        from audits.forms import ControlTestForm
+        from incidents.forms import IncidentForm
+        from tickets.forms import TicketForm
+        from vulnerabilities.forms import FindingUpdateForm, ManualVulnerabilityForm
+
+        Ticket.objects.create(
+            title='Beta Urgent Task', owner_dept=self.dept_b, organization=self.org_b,
+            assigned_to=self.officer_b, status='open',
+        )
+
+        # TicketForm and counters scoped cleanly for Lead Auditor inside Org A
+        self.client.force_login(self.lead_auditor)
+        self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk})
+        t_resp = self.client.get(reverse('tickets:create'))
+        self.assertEqual(t_resp.status_code, 200)
+        self.assertEqual(t_resp.context['open_tickets_count'], 1)
+        t_form = t_resp.context['form']
+        self.assertEqual(list(t_form.fields['owner_dept'].queryset.values_list('pk', flat=True)), [self.dept_a.pk])
+        assignee_ids = set(t_form.fields['assigned_to'].queryset.values_list('pk', flat=True))
+        self.assertIn(self.officer_a.pk, assignee_ids)
+        self.assertNotIn(self.officer_b.pk, assignee_ids)
+        link_asset_ids = set(t_form.fields['link_asset'].queryset.values_list('pk', flat=True))
+        self.assertIn(self.asset_a.pk, link_asset_ids)
+        self.assertNotIn(self.asset_b.pk, link_asset_ids)
+
+        # Lead Auditor creating a ticket inside Org B pins owner_dept to Org B (not None!)
+        self.client.post(reverse('core:org_switch'), {'organization_id': self.org_b.pk})
+        post_resp = self.client.post(reverse('tickets:create'), {
+            'title': 'Beta Control Gap Ticket',
+            'description': 'Follow up on Beta controls.',
+            'priority': '2',
+            'status': 'open',
+            'owner_dept': str(self.dept_b.pk),
+        })
+        self.assertEqual(post_resp.status_code, 302)
+        created_t = Ticket.objects.get(title='Beta Control Gap Ticket')
+        self.assertEqual(created_t.organization_id, self.org_b.pk)
+        self.assertEqual(created_t.owner_dept_id, self.dept_b.pk)
+
+        # Cross-org ticket_assign attempt inside Org B is rejected
+        self.client.post(reverse('tickets:assign', args=[created_t.pk]), {
+            'assigned_to': str(self.officer_a.pk),
+        })
+        created_t.refresh_from_db()
+        self.assertIsNone(created_t.assigned_to_id)
+
+        # Other app forms inside Org A never leak Org B users/depts/assets
+        v_form = ManualVulnerabilityForm(user=self.lead_auditor, organization=self.org_a)
+        self.assertNotIn(self.asset_b.pk, v_form.fields['asset'].queryset.values_list('pk', flat=True))
+        self.assertNotIn(self.officer_b.pk, v_form.fields['assigned_to'].queryset.values_list('pk', flat=True))
+        self.assertNotIn(self.dept_b.pk, v_form.fields['assigned_team'].queryset.values_list('pk', flat=True))
+
+        fu_form = FindingUpdateForm(user=self.lead_auditor, organization=self.org_a)
+        self.assertNotIn(self.officer_b.pk, fu_form.fields['assigned_to'].queryset.values_list('pk', flat=True))
+
+        inc_form = IncidentForm(user=self.lead_auditor, organization=self.org_a)
+        self.assertIn('owner_dept', inc_form.fields)
+        self.assertEqual(list(inc_form.fields['owner_dept'].queryset.values_list('pk', flat=True)), [self.dept_a.pk])
+
+        ct_form = ControlTestForm(user=self.lead_auditor, organization=self.org_a)
+        self.assertNotIn(self.officer_b.pk, ct_form.fields['tester'].queryset.values_list('pk', flat=True))
+
+        # Smoke test TicketForm standalone with user=officer_a
+        standalone_tf = TicketForm(user=self.officer_a)
+        self.assertNotIn(self.officer_b.pk, standalone_tf.fields['assigned_to'].queryset.values_list('pk', flat=True))
+
+    def test_admin_users_roles_and_org_removal_tenant_isolation(self):
+        # Superadmin inside Org A sees ONLY Org A users & org-scoped role counts
+        self.client.force_login(self.superadmin)
+        self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk})
+        users_resp = self.client.get(reverse('core:users_list'))
+        self.assertEqual(users_resp.status_code, 200)
+        self.assertContains(users_resp, 'mt_officer_a')
+        self.assertNotContains(users_resp, 'mt_officer_b')
+
+        roles_resp = self.client.get(reverse('core:roles_permissions'))
+        self.assertEqual(roles_resp.status_code, 200)
+        self.assertContains(roles_resp, 'Alpha FinTech')
+        officer_row = next(r for r in roles_resp.context['rbac_roles'] if r['code'] == User.ROLE_COMPLIANCE_OFFICER)
+        self.assertEqual(officer_row['user_count'], 1)
+
+        # Creating a Compliance Officer inside Org A auto-syncs OrganizationMember
+        create_resp = self.client.post(reverse('core:user_create'), {
+            'username': 'mt_officer_a2',
+            'email': 'mtoa2@example.com',
+            'first_name': 'Alpha',
+            'last_name': 'Two',
+            'role': User.ROLE_COMPLIANCE_OFFICER,
+            'account_status': 'active',
+            'department': str(self.dept_a.pk),
+            'password1': 'Str0ngPass!4321',
+            'password2': 'Str0ngPass!4321',
+        })
+        self.assertEqual(create_resp.status_code, 302)
+        officer_a2 = User.objects.get(username='mt_officer_a2')
+        self.assertTrue(OrganizationMember.objects.filter(user=officer_a2, organization=self.org_a).exists())
+
+        # Removing Compliance Officer clears their org department too (no fallback leak!)
+        mem_a2 = OrganizationMember.objects.get(user=officer_a2, organization=self.org_a)
+        self.client.post(reverse('core:org_members', args=[self.org_a.pk]), {
+            'action': 'remove',
+            'member_id': str(mem_a2.pk),
+        })
+        officer_a2.refresh_from_db()
+        self.assertIsNone(officer_a2.department_id)
+        from core.tenancy import get_accessible_organizations
+        self.assertEqual(get_accessible_organizations(officer_a2).count(), 0)

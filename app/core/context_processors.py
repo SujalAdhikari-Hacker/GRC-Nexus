@@ -10,14 +10,17 @@ def pending_actions(request):
         return {}
 
     from core.pending_actions import all_pending
+    from core.tenancy import get_accessible_organizations, resolve_user_active_organization
 
-    org = getattr(request, 'organization', None)
+    org = resolve_user_active_organization(user, organization=getattr(request, 'organization', None))
     if org is not None:
+        p = all_pending(organization=org)
+    elif getattr(user, 'is_superadmin', False):
         p = all_pending(dept=None, is_super=True)
+    elif getattr(user, 'is_auditor', False):
+        p = all_pending(organizations=list(get_accessible_organizations(user)))
     else:
-        dept = None if (user.is_superuser or getattr(user, 'is_auditor', False)) else user.department
-        is_super = user.is_superuser or getattr(user, 'is_auditor', False)
-        p = all_pending(dept=dept, is_super=is_super)
+        p = all_pending(dept=user.department, is_super=bool(user.is_superuser))
 
     result = {
         'pending_assets':   p['assets'],
@@ -85,31 +88,32 @@ def _notification_snapshot(request):
 
         from core.notification_registry import refresh_notifications_throttled
         from core.notifications import Notification
-
-        org = getattr(request, 'organization', None)
-        if org is None and not user.is_superuser:
-            from core.tenancy import get_default_organization_for_user
-            org = get_default_organization_for_user(user)
-
-        refresh_notifications_throttled(
-            dept=None if org is not None else user.department,
-            is_super=bool(user.is_superuser or org is not None),
+        from core.tenancy import (
+            get_accessible_organizations,
+            resolve_user_active_organization,
+            user_visible_notifications_queryset,
         )
 
-        base = Notification.objects.filter(is_cleared=False)
+        org = resolve_user_active_organization(
+            user, organization=getattr(request, 'organization', None)
+        )
         if org is not None:
-            from django.db.models import Q
-            if user.is_superuser or getattr(user, 'is_auditor', False):
-                base = base.filter(organization=org)
-            else:
-                cond = Q(recipient=user) | Q(organization=org)
-                base = base.filter(cond)
-        elif not user.is_superuser:
-            from django.db.models import Q
-            cond = Q(recipient=user)
-            if user.department_id:
-                cond |= Q(owner_dept_id=user.department_id)
-            base = base.filter(cond)
+            refresh_notifications_throttled(organization=org)
+        elif getattr(user, 'is_auditor', False):
+            refresh_notifications_throttled(
+                organizations=list(get_accessible_organizations(user))
+            )
+        else:
+            refresh_notifications_throttled(
+                dept=user.department,
+                is_super=bool(user.is_superuser),
+            )
+
+        base = user_visible_notifications_queryset(
+            user,
+            Notification.objects.filter(is_cleared=False),
+            organization=org,
+        )
 
         recent = list(base.order_by('-created_at')[:5])
 

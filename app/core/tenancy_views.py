@@ -413,8 +413,17 @@ class OrganizationMembersView(LeadAuditorOrSuperadminMixin, TemplateView):
             if member.user_id == request.user.pk and not request.user.is_superadmin:
                 messages.error(request, 'You cannot remove yourself from your own organization.')
             else:
-                uname = member.user.username
+                target_user = member.user
+                uname = target_user.username
                 member.delete()
+                if (
+                    target_user.department_id
+                    and getattr(target_user.department, 'organization_id', None) == self.org.pk
+                ):
+                    target_user.department = None
+                    target_user.save(update_fields=['department'])
+                if target_user.is_compliance_officer:
+                    target_user.revoke_sessions()
                 messages.success(request, f'Removed {uname} from {self.org.name}.')
             return redirect('core:org_members', pk=self.org.pk)
 

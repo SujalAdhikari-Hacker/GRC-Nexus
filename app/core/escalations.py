@@ -57,9 +57,32 @@ class Escalation:
         return None
 
     def hod(self):
-        if self.dept is None:
-            return None
-        return self.dept.users.filter(is_hod=True).first()
+        if self.dept is not None:
+            dept_hod = self.dept.users.filter(is_hod=True, is_active=True).first()
+            if dept_hod is not None:
+                return dept_hod
+        org = getattr(self.dept, 'organization', None) or getattr(self.ref, 'organization', None)
+        if org is not None:
+            from .models import User
+            from .tenancy import organization_users_queryset
+
+            officer = (
+                organization_users_queryset(
+                    org,
+                    User.objects.filter(
+                        is_active=True,
+                        role__in=(User.ROLE_COMPLIANCE_OFFICER, User.ROLE_LEAD_AUDITOR),
+                    ),
+                )
+                .order_by('pk')
+                .first()
+            )
+            if officer is not None:
+                return officer
+            creator = getattr(org, 'created_by_auditor', None)
+            if creator is not None and creator.is_active:
+                return creator
+        return None
 
     def responsible_users(self):
         user = self.owner() or self.hod()

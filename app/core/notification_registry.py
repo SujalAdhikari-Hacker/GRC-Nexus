@@ -129,7 +129,7 @@ CLEAR_RULES = {
 MANUAL_KINDS = {'announcement'}
 
 
-def refresh_notifications(dept=None, is_super=False):
+def refresh_notifications(dept=None, is_super=False, organization=None, organizations=None):
     """
     Check every active notification and mark it cleared if its condition
     is now met (or the linked object has been deleted).
@@ -140,8 +140,23 @@ def refresh_notifications(dept=None, is_super=False):
     model rather than one query per notification. A department with 500 open
     alerts used to cost 500+ queries on every sweep.
     """
+    from django.db.models import Q
+
     qs = Notification.objects.filter(is_cleared=False)
-    if not is_super:
+    if organization is not None:
+        qs = qs.filter(
+            Q(organization=organization)
+            | (Q(organization__isnull=True) & Q(owner_dept__organization=organization))
+        )
+    elif organizations is not None:
+        org_ids = [getattr(o, 'pk', o) for o in organizations if getattr(o, 'pk', o) is not None]
+        if not org_ids:
+            return 0
+        qs = qs.filter(
+            Q(organization_id__in=org_ids)
+            | (Q(organization__isnull=True) & Q(owner_dept__organization_id__in=org_ids))
+        )
+    elif not is_super:
         if dept is None:
             return 0
         qs = qs.filter(owner_dept=dept)
@@ -200,19 +215,17 @@ def refresh_notifications(dept=None, is_super=False):
     return cleared_count
 
 
-def unread_count_for(user):
+def unread_count_for(user, organization=None):
     """Return the number of unread, uncleared notifications visible to this user."""
     if not user.is_authenticated:
         return 0
-    from django.db.models import Q
+    from core.tenancy import user_visible_notifications_queryset
 
-    qs = Notification.objects.filter(is_read=False, is_cleared=False)
-    if not user.is_superuser:
-        cond = Q(recipient=user)
-        if user.department_id:
-            cond |= Q(owner_dept_id=user.department_id)
-        qs = qs.filter(cond)
-    return qs.count()
+    return user_visible_notifications_queryset(
+        user,
+        Notification.objects.filter(is_read=False, is_cleared=False),
+        organization=organization,
+    ).count()
 
 
 # The clear sweep is O(notifications) and runs while rendering *every* page
@@ -222,17 +235,31 @@ def unread_count_for(user):
 REFRESH_THROTTLE_SECONDS = 60
 
 
-def refresh_notifications_throttled(dept=None, is_super=False, force=False):
+def refresh_notifications_throttled(
+    dept=None, is_super=False, force=False, organization=None, organizations=None
+):
     """Run :func:`refresh_notifications` at most once per scope per window.
 
     Returns the number cleared by *this* call (0 when the sweep was skipped).
     """
     from django.core.cache import cache
 
-    scope = 'super' if is_super else f'dept-{dept.pk if dept else "none"}'
+    if organization is not None:
+        scope = f'org-{organization.pk}'
+    elif organizations is not None:
+        org_ids = sorted(getattr(o, 'pk', o) for o in organizations if getattr(o, 'pk', o) is not None)
+        scope = 'orgs-' + ('_'.join(str(pk) for pk in org_ids) if org_ids else 'none')
+    elif is_super:
+        scope = 'super'
+    else:
+        scope = f'dept-{dept.pk if dept else "none"}'
+
     key = f'grc:notif-refresh:{scope}'
     if not force and cache.get(key) is not None:
         return 0
-    cleared = refresh_notifications(dept=dept, is_super=is_super)
+    cleared = refresh_notifications(
+        dept=dept, is_super=is_super,
+        organization=organization, organizations=organizations,
+    )
     cache.set(key, 1, REFRESH_THROTTLE_SECONDS)
     return cleared

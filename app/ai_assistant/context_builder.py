@@ -55,9 +55,11 @@ def build_tenant_grc_context(user, organization=None) -> dict:
         f"{v.vendor_id or f'VEN-{v.pk}'}: {v.name[:50]}"
         for v in vendors.order_by('-id')[:5]
     ]
-    notifs = scope_queryset(
-        Notification.objects.filter(is_cleared=False, is_read=False),
+    from core.tenancy import user_visible_notifications_queryset
+
+    notifs = user_visible_notifications_queryset(
         user,
+        Notification.objects.filter(is_cleared=False, is_read=False),
         organization=organization,
     ).order_by('-created_at')
     unread_notifications = [

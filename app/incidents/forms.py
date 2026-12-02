@@ -54,18 +54,34 @@ class IncidentForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, user=None, **kwargs):
+    def __init__(self, *args, user=None, organization=None, **kwargs):
         self.user = user
         super().__init__(*args, **kwargs)
-        # Department-less superusers (and superusers in general) need to pick
-        # the owning department when filing an incident, since there is no
-        # user.department to pin to.
-        if (not self.instance or not self.instance.pk) and user and user.is_superuser:
+        from core.tenancy import organization_departments_queryset, resolve_user_active_organization
+
+        active_org = resolve_user_active_organization(user, organization=organization)
+        # Department-less superusers / Lead Auditors inside an active org pick
+        # the owning department when filing an incident (scoped to active_org).
+        if (
+            (not self.instance or not self.instance.pk)
+            and user
+            and (user.is_superuser or (active_org is not None and getattr(user, 'is_lead_auditor', False)))
+        ):
+            dept_qs = (
+                organization_departments_queryset(active_org)
+                if active_org is not None
+                else Department.objects.order_by('name')
+            )
+            default_dept = (
+                active_org.get_default_department()
+                if active_org is not None
+                else user.department_id
+            )
             self.fields['owner_dept'] = forms.ModelChoiceField(
-                queryset=Department.objects.order_by('name'),
+                queryset=dept_qs,
                 required=True,
                 label='Department',
-                initial=user.department_id,
+                initial=default_dept,
                 empty_label='Select department...',
             )
         # datetime-local inputs want the *local* value, not the stored UTC.

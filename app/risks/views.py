@@ -758,7 +758,7 @@ def exception_approve(request, pk):
                 'to approve it.',
             )
             return redirect('risks:exception_detail', pk=pk)
-    elif not (request.user.is_superuser or request.user.is_hod):
+    elif not (request.user.is_superuser or getattr(request.user, 'is_lead_auditor', False) or request.user.is_hod):
         raise PermissionDenied
 
     exc.status = 'active'
@@ -780,7 +780,7 @@ def exception_approve(request, pk):
 @login_required
 @require_POST
 def exception_revoke(request, pk):
-    if not (request.user.is_superuser or request.user.is_hod):
+    if not (request.user.is_superuser or getattr(request.user, 'is_lead_auditor', False) or request.user.is_hod):
         raise PermissionDenied
     exc = get_object_or_404(RiskException, pk=pk)
     if not user_can_change(request.user, exc.risk):

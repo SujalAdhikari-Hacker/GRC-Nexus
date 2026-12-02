@@ -140,7 +140,9 @@ def _resolve_risk_department(user, organization):
             return user_dept
     if organization is not None:
         return organization.get_default_department()
-    return Department.objects.order_by('id').first()
+    if getattr(user, 'is_superuser', False):
+        return Department.objects.order_by('id').first()
+    return None
 
 
 @login_required

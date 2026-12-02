@@ -73,6 +73,16 @@ def sign_out_all_devices(request):
     return redirect(f"{reverse(settings.LOGIN_URL)}?signed_out_all=1")
 
 
+def _scoped_target_users(request):
+    from .tenancy import organization_users_queryset
+
+    active_org = getattr(request, 'organization', None)
+    qs = real_users()
+    if active_org is not None:
+        return organization_users_queryset(active_org, qs)
+    return qs
+
+
 @login_required
 @require_POST
 def revoke_user_sessions(request, pk):
@@ -81,7 +91,7 @@ def revoke_user_sessions(request, pk):
         raise PermissionDenied('Only superadmins can revoke another user\'s sessions.')
     from .audit_log import record_audit_event
 
-    target = get_object_or_404(real_users(), pk=pk)
+    target = get_object_or_404(_scoped_target_users(request), pk=pk)
     target.revoke_sessions()
     record_audit_event(
         action='sessions_revoked',
@@ -113,7 +123,7 @@ def user_reset_password(request, pk):
         raise PermissionDenied('Only superadmins can reset another user\'s password.')
     from .audit_log import record_audit_event
 
-    target = get_object_or_404(real_users(), pk=pk)
+    target = get_object_or_404(_scoped_target_users(request), pk=pk)
     pw_form = SetPasswordForm(target, request.POST)
     if pw_form.is_valid():
         pw_form.save()
@@ -146,7 +156,11 @@ def user_reset_password(request, pk):
 
     messages.error(request, 'Could not reset password. Please fix the errors below.')
     return render(request, 'core/user_form.html', {
-        'form': CustomUserChangeForm(instance=target),
+        'form': CustomUserChangeForm(
+            instance=target,
+            user=request.user,
+            organization=getattr(request, 'organization', None),
+        ),
         'edited_user': target,
         'password_form': pw_form,
     })
@@ -162,7 +176,7 @@ def user_remove_mfa(request, pk):
     from .audit_log import record_audit_event
     from .models import UserMFA
 
-    target = get_object_or_404(real_users(), pk=pk)
+    target = get_object_or_404(_scoped_target_users(request), pk=pk)
     deleted_count, _ = UserMFA.objects.filter(user=target).delete()
     if deleted_count:
         if target.pk == request.user.pk:

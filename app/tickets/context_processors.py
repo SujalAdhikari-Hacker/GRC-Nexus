@@ -12,14 +12,14 @@ def ticket_counters(request):
     if user is None or not user.is_authenticated:
         return {}
 
+    from core.mixins import scope_queryset
     from .models import Ticket
 
-    # Base queryset — scoped by department for non-superusers
-    base = Ticket.objects.all()
-    if not user.is_superuser:
-        if not user.department_id:
-            return {'open_tickets_count': 0, 'my_tickets_count': 0, 'available_tickets_count': 0}
-        base = base.filter(owner_dept=user.department)
+    base = scope_queryset(
+        Ticket.objects.all(),
+        user,
+        organization=getattr(request, 'organization', None),
+    )
 
     open_statuses = ['open', 'assigned', 'in_progress', 'blocked']
 

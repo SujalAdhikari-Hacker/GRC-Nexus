@@ -64,26 +64,32 @@ class NotificationComposeForm(forms.Form):
                   'Requires SMTP to be enabled in Settings → Email delivery.',
     )
 
-    def __init__(self, *args, user=None, **kwargs):
+    def __init__(self, *args, user=None, organization=None, **kwargs):
         self.user = user
+        from .tenancy import resolve_user_active_organization
+
+        self.organization = (
+            resolve_user_active_organization(user, organization=organization)
+            if user else organization
+        )
         super().__init__(*args, **kwargs)
 
-        audiences = allowed_audiences(user) if user else []
+        audiences = allowed_audiences(user, organization=self.organization) if user else []
         self.fields['audience'].choices = [
             (key, audience_label(user, key)) for key in audiences
         ]
         # Rendered by the template as cards with an explanation under each
         # label; the widget itself is never printed directly.
         self.audience_options = (
-            audience_options(user) if user else []
+            audience_options(user, organization=self.organization) if user else []
         )
         self.fields['departments'].queryset = (
-            visible_departments(user) if user else Department.objects.none()
+            visible_departments(user, organization=self.organization) if user else Department.objects.none()
         )
         self.fields['users'].queryset = (
-            selectable_users(user) if user else User.objects.none()
+            selectable_users(user, organization=self.organization) if user else User.objects.none()
         )
-        if user is not None and not user.is_superuser:
+        if user is not None and not (user.is_superuser or (self.organization is not None and getattr(user, 'is_lead_auditor', False))):
             self.fields['departments'].help_text = (
                 'You can notify your own department only.'
             )
@@ -99,7 +105,7 @@ class NotificationComposeForm(forms.Form):
         if user is None:
             raise forms.ValidationError('No sender was supplied.')
 
-        if audience not in allowed_audiences(user):
+        if audience not in allowed_audiences(user, organization=self.organization):
             raise forms.ValidationError(
                 'You are not allowed to notify that audience.'
             )

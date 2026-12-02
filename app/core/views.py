@@ -469,23 +469,31 @@ class UserListView(HODOrSuperuserMixin, ListView):
             return pref.items_per_page
         return self.paginate_by
 
-    def get_queryset(self):
-        active_org = getattr(self.request, 'organization', None)
+    def _visible_base_users(self):
+        from .tenancy import (
+            get_accessible_organizations,
+            organization_user_ids,
+            resolve_user_active_organization,
+        )
+
+        user = self.request.user
+        active_org = resolve_user_active_organization(
+            user, organization=getattr(self.request, 'organization', None)
+        )
         if active_org is not None:
-            member_ids = list(
-                active_org.memberships.values_list('user_id', flat=True)
-            )
-            if active_org.created_by_auditor_id:
-                member_ids.append(active_org.created_by_auditor_id)
-            qs = real_users().filter(pk__in=member_ids).select_related('department', 'mfa').prefetch_related(
-                'groups', 'organization_memberships__organization'
-            )
-        else:
-            qs = scope_queryset(
-                real_users(), self.request.user, field='department'
-            ).select_related('department', 'mfa').prefetch_related(
-                'groups', 'organization_memberships__organization'
-            )
+            return real_users().filter(pk__in=organization_user_ids(active_org))
+        if getattr(user, 'is_auditor', False):
+            acc_orgs = list(get_accessible_organizations(user))
+            ids = set()
+            for org in acc_orgs:
+                ids |= organization_user_ids(org)
+            return real_users().filter(pk__in=ids) if ids else real_users().none()
+        return scope_queryset(real_users(), user, field='department')
+
+    def get_queryset(self):
+        qs = self._visible_base_users().select_related('department', 'mfa').prefetch_related(
+            'groups', 'organization_memberships__organization'
+        )
         q = search_query(self.request.GET.get('q', ''))
         if q:
             qs = qs.filter(
@@ -516,18 +524,20 @@ class UserListView(HODOrSuperuserMixin, ListView):
         return qs.order_by('username')
 
     def get_context_data(self, **kwargs):
+        from .tenancy import get_accessible_organizations, resolve_user_active_organization
+
         ctx = super().get_context_data(**kwargs)
-        active_org = getattr(self.request, 'organization', None)
-        if active_org is not None:
-            member_ids = list(active_org.memberships.values_list('user_id', flat=True))
-            if active_org.created_by_auditor_id:
-                member_ids.append(active_org.created_by_auditor_id)
-            base = real_users().filter(pk__in=member_ids)
-        else:
-            base = scope_queryset(real_users(), self.request.user, field='department')
         user = self.request.user
+        active_org = resolve_user_active_organization(
+            user, organization=getattr(self.request, 'organization', None)
+        )
+        base = self._visible_base_users()
         if active_org is not None:
             ctx['departments'] = Department.objects.filter(organization=active_org).select_related('organization')
+        elif getattr(user, 'is_auditor', False):
+            ctx['departments'] = Department.objects.filter(
+                organization__in=get_accessible_organizations(user)
+            ).select_related('organization')
         elif user.is_superuser or user_has_org_read(user):
             ctx['departments'] = Department.objects.all().select_related('organization')
         elif getattr(user, 'department_id', None):
@@ -552,6 +562,12 @@ class UserCreateView(SuperuserOnlyMixin, CreateView):
     template_name = 'core/user_form.html'
     success_url = reverse_lazy('core:users_list')
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        kwargs['organization'] = getattr(self.request, 'organization', None)
+        return kwargs
+
 
 class UserUpdateView(SuperuserOnlyMixin, UpdateView):
     model = User
@@ -559,6 +575,21 @@ class UserUpdateView(SuperuserOnlyMixin, UpdateView):
     template_name = 'core/user_form.html'
     context_object_name = 'edited_user'
     success_url = reverse_lazy('core:users_list')
+
+    def get_queryset(self):
+        from .tenancy import organization_users_queryset
+
+        qs = real_users()
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None:
+            return organization_users_queryset(active_org, qs)
+        return qs
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        kwargs['organization'] = getattr(self.request, 'organization', None)
+        return kwargs
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -581,11 +612,17 @@ class DepartmentListView(HODOrSuperuserMixin, ListView):
     context_object_name = 'departments'
 
     def get_queryset(self):
+        from .tenancy import get_accessible_organizations, resolve_user_active_organization
+
         qs = super().get_queryset()
         user = self.request.user
-        active_org = getattr(self.request, 'organization', None)
+        active_org = resolve_user_active_organization(
+            user, organization=getattr(self.request, 'organization', None)
+        )
         if active_org is not None:
             return qs.filter(organization=active_org)
+        if getattr(user, 'is_auditor', False):
+            return qs.filter(organization__in=get_accessible_organizations(user))
         if user.is_superuser or user_has_org_read(user):
             return qs
         if getattr(user, 'department_id', None):
@@ -603,7 +640,7 @@ class DepartmentListView(HODOrSuperuserMixin, ListView):
                 'asset_count': scope_queryset(d.assets.all(), user).count(),
                 'risk_count': scope_queryset(d.risks.all(), user).count(),
                 'control_count': scope_queryset(d.controls.all(), user).count(),
-                'hod': d.users.filter(is_hod=True).first(),
+                'hod': real_users(d.users).filter(is_hod=True).first(),
             })
         ctx['rows'] = rows
         return ctx
@@ -615,12 +652,37 @@ class DepartmentCreateView(SuperuserOnlyMixin, CreateView):
     template_name = 'core/department_form.html'
     success_url = reverse_lazy('core:departments_list')
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        kwargs['organization'] = getattr(self.request, 'organization', None)
+        return kwargs
+
+    def form_valid(self, form):
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None and not form.instance.organization_id:
+            form.instance.organization = active_org
+        return super().form_valid(form)
+
 
 class DepartmentUpdateView(SuperuserOnlyMixin, UpdateView):
     model = Department
     form_class = DepartmentForm
     template_name = 'core/department_form.html'
     success_url = reverse_lazy('core:departments_list')
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        active_org = getattr(self.request, 'organization', None)
+        if active_org is not None:
+            return qs.filter(organization=active_org)
+        return qs
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        kwargs['organization'] = getattr(self.request, 'organization', None)
+        return kwargs
 
 
 class HelpView(LoginRequiredMixin, TemplateView):
@@ -632,8 +694,27 @@ class RolesPermissionsView(HODOrSuperuserMixin, TemplateView):
     template_name = 'core/roles_permissions.html'
 
     def get_context_data(self, **kwargs):
+        from .tenancy import (
+            get_accessible_organizations,
+            organization_user_ids,
+            resolve_user_active_organization,
+        )
+
         ctx = super().get_context_data(**kwargs)
-        all_users = real_users()
+        user = self.request.user
+        active_org = resolve_user_active_organization(
+            user, organization=getattr(self.request, 'organization', None)
+        )
+        if active_org is not None:
+            all_users = real_users().filter(pk__in=organization_user_ids(active_org))
+        elif getattr(user, 'is_auditor', False):
+            ids = set()
+            for org in get_accessible_organizations(user):
+                ids |= organization_user_ids(org)
+            all_users = real_users().filter(pk__in=ids) if ids else real_users().none()
+        else:
+            all_users = real_users()
+        ctx['active_org_scoped'] = active_org
         ctx['rbac_roles'] = [
             {
                 'code': User.ROLE_SUPERADMIN,
@@ -697,9 +778,9 @@ class RolesPermissionsView(HODOrSuperuserMixin, TemplateView):
                 app = p.content_type.app_label
                 by_app.setdefault(app, []).append(p)
             if g.name.strip().lower() in ('superuser', 'superusers', 'superadmin', 'superadmins'):
-                user_count = real_users().filter(Q(groups=g) | Q(is_superuser=True)).distinct().count()
+                user_count = all_users.filter(Q(groups=g) | Q(is_superuser=True)).distinct().count()
             else:
-                user_count = real_users(g.user_set).count()
+                user_count = all_users.filter(groups=g).distinct().count()
             rows.append({
                 'group': g,
                 'user_count': user_count,

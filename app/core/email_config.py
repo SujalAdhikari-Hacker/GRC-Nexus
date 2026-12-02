@@ -120,11 +120,19 @@ def _pref_flag(kind):
 
 
 def _recipients(notification):
-    """Targeted user, else the department HOD(s), else superusers."""
+    """Targeted user, else department HOD(s) / org compliance team, else superusers."""
     from core.models import User
+    from core.tenancy import organization_users_queryset, user_can_access_organization
+
+    org = notification.organization or getattr(notification.owner_dept, 'organization', None)
 
     if notification.recipient_id and notification.recipient:
+        if not notification.recipient.is_active:
+            return []
+        if org is not None and not user_can_access_organization(notification.recipient, org):
+            return []
         return [notification.recipient]
+
     if notification.owner_dept_id:
         hods = list(User.objects.filter(
             department_id=notification.owner_dept_id,
@@ -133,6 +141,24 @@ def _recipients(notification):
         ))
         if hods:
             return hods
+
+    if org is not None:
+        org_team = list(
+            organization_users_queryset(
+                org,
+                User.objects.filter(
+                    is_active=True,
+                    role__in=(User.ROLE_COMPLIANCE_OFFICER, User.ROLE_LEAD_AUDITOR),
+                ),
+            ).order_by('pk')
+        )
+        if org_team:
+            return org_team
+        creator = getattr(org, 'created_by_auditor', None)
+        if creator is not None and creator.is_active:
+            return [creator]
+        return []
+
     return list(User.objects.filter(is_superuser=True, is_active=True))
 
 
