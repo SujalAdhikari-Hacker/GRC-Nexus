@@ -11,7 +11,7 @@
 {% endblock %}
 
 {% block content %}
-{% if user.is_superuser %}
+{% if is_org_admin %}
 <div class="alert alert-dark d-flex flex-wrap gap-3 align-items-center justify-content-between mb-3">
     <div>
         <strong><i class="bi bi-envelope-at"></i> Email delivery</strong>
@@ -193,7 +193,7 @@
                     <br>
                     <span class="text-body-secondary">
                         Current mode: <strong>{{ email_status }}</strong>.
-                        {% if user.is_superuser %}
+                        {% if is_org_admin %}
                             <a href="{% url 'core:email_settings' %}">Configure SMTP delivery</a>.
                         {% else %}
                             Ask an administrator to configure SMTP under
@@ -300,7 +300,7 @@
         <div class="card mt-3">
             <div class="card-header bg-white"><strong>System</strong></div>
             <ul class="list-group list-group-flush">
-                {% if user.is_superuser %}
+                {% if is_org_admin %}
                 <li class="list-group-item d-flex justify-content-between align-items-center">
                     <div>
                         <strong>Email delivery</strong>

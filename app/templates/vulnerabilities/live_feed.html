@@ -20,7 +20,7 @@
         </small>
     </div>
     <div class="d-flex gap-2">
-        {% if user.is_superuser %}
+        {% if is_org_admin %}
         <form method="post" action="{% url 'vulnerabilities:sync_cves' %}" class="d-inline">
             {% csrf_token %}
             <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-arrow-repeat"></i> Sync NVD CVEs</button>

@@ -70,6 +70,16 @@ class TenantMiddleware:
 
         user = getattr(request, 'user', None)
         if user is not None and getattr(user, 'is_authenticated', False):
+            # Superadmins never hold an active tenant workspace context.
+            if getattr(user, 'is_superadmin', False):
+                request.session.pop('active_organization_id', None)
+                request.organization = None
+                token = set_current_organization(None)
+                try:
+                    return self.get_response(request)
+                finally:
+                    reset_current_organization(token)
+
             accessible = list(get_accessible_organizations(user))
             request.accessible_organizations = accessible
 
@@ -130,11 +140,15 @@ class TenantMiddleware:
 
 
 class WorkspaceGateMiddleware:
-    """Enforce Layer 1 -> Layer 2 multi-tenant flow before opening client GRC modules.
+    """Enforce Layer 1 -> Layer 2 multi-tenant flow & strict Superadmin isolation.
 
-    Superadmins (when client organizations exist), Lead Auditors, and Audit
-    Assistants must pick a client organization before opening client GRC views.
-    Compliance Officers are locked to one organization and bypass Layer 1.
+    * ``SUPERADMIN`` may ONLY access Django Base (``/admin/``) and the stripped
+      ``/platform/`` & ``/organizations/new/`` views to create Organizations and
+      Organization Admins. Every client GRC module, ``/org-admin/db/``,
+      ``/admin-ui/``, ``/portfolio/``, ``/ai/``, and ``/history/`` returns 403.
+    * ``LEAD_AUDITOR`` and ``AUDIT_ASSISTANT`` must pick a client organization
+      before opening client GRC views.
+    * ``ORG_ADMIN`` and ``COMPLIANCE_OFFICER`` are locked to one organization.
     """
 
     _CLIENT_GRC_PREFIXES = (
@@ -150,9 +164,29 @@ class WorkspaceGateMiddleware:
         '/tickets/',
         '/incidents/',
         '/threatintel/',
+        '/threat-intel/',
         '/data-exchange/',
         '/reports/executive/',
+        '/ai/',
     )
+
+    _SUPERADMIN_ALLOWED_PREFIXES = (
+        '/admin/',
+        '/platform/',
+        '/organizations/new/',
+        '/login/',
+        '/logout/',
+        '/password-change/',
+        '/mfa/',
+        '/help/',
+        '/static/',
+    )
+
+    _SUPERADMIN_EXACT_ALLOWED = frozenset({
+        '/settings/',
+        '/settings/theme/',
+        '/favicon.ico',
+    })
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -161,25 +195,48 @@ class WorkspaceGateMiddleware:
     def is_client_grc_path(cls, path: str) -> bool:
         return path == '/' or path.startswith(cls._CLIENT_GRC_PREFIXES)
 
+    @classmethod
+    def is_superadmin_allowed_path(cls, path: str) -> bool:
+        if path in cls._SUPERADMIN_EXACT_ALLOWED:
+            return True
+        if path.startswith(cls._SUPERADMIN_ALLOWED_PREFIXES):
+            return True
+        # Allow /organizations/<int>/edit/ metadata edits ONLY (not members/frameworks/switch/exit)
+        if path.startswith('/organizations/') and path.endswith('/edit/'):
+            mid = path[len('/organizations/'):-len('/edit/')]
+            if mid.isdigit():
+                return True
+        return False
+
     def __call__(self, request):
         user = getattr(request, 'user', None)
-        if (
-            user is not None
-            and getattr(user, 'is_authenticated', False)
-            and getattr(user, 'can_switch_organizations', False)
-            and getattr(request, 'organization', None) is None
-            and self.is_client_grc_path(request.path)
-        ):
-            should_gate = bool(
-                getattr(user, 'is_auditor', False)
-                or (
-                    getattr(user, 'is_superadmin', False)
-                    and bool(getattr(request, 'accessible_organizations', []))
-                )
-            )
-            if should_gate:
+        if user is not None and getattr(user, 'is_authenticated', False):
+            if getattr(user, 'is_superadmin', False):
+                if request.path == '/':
+                    return redirect('core:platform_dashboard')
+                if not self.is_superadmin_allowed_path(request.path):
+                    return render(
+                        request,
+                        '403.html',
+                        {
+                            'request_path': request.path,
+                            'message': (
+                                'Platform Superadmins are restricted to Django Base (/admin/) '
+                                'and Platform Overview (/platform/) to create Organizations '
+                                'and Organization Admins.'
+                            ),
+                        },
+                        status=403,
+                    )
+                return self.get_response(request)
+
+            if (
+                getattr(user, 'can_switch_organizations', False)
+                and getattr(request, 'organization', None) is None
+                and self.is_client_grc_path(request.path)
+                and getattr(user, 'is_auditor', False)
+            ):
                 from django.contrib import messages
-                from django.shortcuts import redirect
 
                 messages.info(
                     request,
@@ -205,7 +262,7 @@ class RLSMiddleware:
         self.get_response = get_response
 
     @staticmethod
-    def _set_context(bypass, department_id, user_id, org_read='off', organization_id=''):
+    def _set_context(bypass, department_id, user_id, org_read='off', organization_id='', is_org_admin='off'):
         with connection.cursor() as cursor:
             cursor.execute(
                 """
@@ -213,9 +270,10 @@ class RLSMiddleware:
                        set_config('app.department_id', %s, false),
                        set_config('app.user_id', %s, false),
                        set_config('app.org_read', %s, false),
-                       set_config('app.organization_id', %s, false)
+                       set_config('app.organization_id', %s, false),
+                       set_config('app.is_org_admin', %s, false)
                 """,
-                [bypass, department_id, user_id, org_read, organization_id],
+                [bypass, department_id, user_id, org_read, organization_id, is_org_admin],
             )
 
     @staticmethod
@@ -227,12 +285,13 @@ class RLSMiddleware:
         org_id = str(org.pk) if getattr(org, 'pk', None) else ''
 
         if user is not None and user.is_authenticated and user.is_superuser:
-            return 'on', '', '', 'on', org_id
+            return 'on', '', '', 'on', org_id, 'off'
         if user is not None and user.is_authenticated:
             dept = getattr(user, 'department', None)
             org_read = 'on' if (dept and getattr(dept, 'has_org_read_oversight', False)) else 'off'
-            return 'off', str(user.department_id or ''), str(user.pk), org_read, org_id
-        return 'off', '', '', 'off', ''
+            is_org_admin = 'on' if getattr(user, 'is_org_admin', False) else 'off'
+            return 'off', str(user.department_id or ''), str(user.pk), org_read, org_id, is_org_admin
+        return 'off', '', '', 'off', '', 'off'
 
     @classmethod
     def activate_for_user(cls, user):
@@ -251,7 +310,7 @@ class RLSMiddleware:
             return self.get_response(request)
         finally:
             if not connection.needs_rollback:
-                self._set_context('on', '', '', 'off', '')
+                self._set_context('on', '', '', 'off', '', 'off')
 
 
 # ---------------------------------------------------------------------------

@@ -125,11 +125,11 @@ def _is_tenant_compliance_officer(user):
 
 
 def user_has_org_read(user):
-    """True when ``user`` has org-wide read-only oversight (superusers or Audit/Compliance)."""
+    """True when ``user`` has org-wide read-only oversight (Audit/Compliance depts)."""
     if not getattr(user, 'is_authenticated', False):
         return False
     if getattr(user, 'is_superadmin', False):
-        return True
+        return False
     dept = getattr(user, 'department', None)
     return bool(dept and getattr(dept, 'has_org_read_oversight', False))
 
@@ -141,14 +141,12 @@ def scope_queryset(queryset, user, field='owner_dept', organization=None):
     if not getattr(user, 'is_authenticated', False):
         return queryset.none()
 
+    if getattr(user, 'is_superadmin', False):
+        return queryset.none()
+
     model = getattr(queryset, 'model', None)
     org = _active_org_for_user(user, organization=organization)
     org_path = _org_lookup(model)
-
-    if getattr(user, 'is_superadmin', False):
-        if org is not None and org_path:
-            return queryset.filter(**{org_path: org})
-        return queryset
 
     if getattr(user, 'is_auditor', False):
         if not org_path:
@@ -162,7 +160,7 @@ def scope_queryset(queryset, user, field='owner_dept', organization=None):
             return queryset.none()
         return queryset.filter(**{f'{org_path}__in': acc_ids})
 
-    # Compliance Officer bound to an active/locked client organization
+    # Organization Admin / Compliance Officer bound to their single organization
     if org is not None and org_path:
         if not user_can_access_organization(user, org):
             return queryset.none()
@@ -203,9 +201,7 @@ def writable_queryset(queryset, user, field='owner_dept', organization=None):
     org_path = _org_lookup(model)
 
     if getattr(user, 'is_superadmin', False):
-        if org is not None and org_path:
-            return queryset.filter(**{org_path: org})
-        return queryset
+        return queryset.none()
 
     if getattr(user, 'is_audit_assistant', False) and label_lower in _AUDIT_ASSISTANT_READONLY_MODELS:
         return queryset.none()
@@ -256,7 +252,7 @@ def user_can_access(user, obj, field='owner_dept'):
     if not getattr(user, 'is_authenticated', False):
         return False
     if getattr(user, 'is_superadmin', False):
-        return True
+        return False
 
     obj_org = resolve_object_organization(obj)
     if getattr(user, 'is_auditor', False):
@@ -293,7 +289,7 @@ def user_can_change(user, obj, field='owner_dept'):
     if not getattr(user, 'is_authenticated', False):
         return False
     if getattr(user, 'is_superadmin', False):
-        return True
+        return False
 
     label_lower = obj._meta.label_lower
     if getattr(user, 'is_audit_assistant', False) and label_lower in _AUDIT_ASSISTANT_READONLY_MODELS:
@@ -360,6 +356,16 @@ def exclude_anonymous_user_from_form(form, user=None, organization=None):
             if active_org is not None:
                 member_ids = organization_user_ids(active_org)
                 org_q = Q(pk__in=member_ids)
+                if (
+                    is_auth
+                    and not getattr(user, 'is_org_admin', False)
+                    and not getattr(user, 'is_auditor', False)
+                    and not getattr(user, 'is_superadmin', False)
+                ):
+                    if getattr(user, 'department_id', None):
+                        org_q &= Q(department_id=user.department_id)
+                    else:
+                        org_q = Q(pk__in=[])
                 if current_pks:
                     org_q |= Q(pk__in=current_pks)
                 qs = qs.filter(org_q)
@@ -477,19 +483,35 @@ class ChangeScopedMixin(DepartmentScopedMixin):
 
 
 class HODOrSuperuserMixin(LoginRequiredMixin, UserPassesTestMixin):
-    """Department heads, Organization Admins, Lead Auditors, and Superadmins."""
+    """Organization Admins, Lead Auditors, and Department HODs (never Superadmin)."""
 
     def test_func(self):
         user = self.request.user
-        return user.is_authenticated and (
-            getattr(user, 'is_superadmin', False)
+        return user.is_authenticated and not getattr(user, 'is_superadmin', False) and (
+            getattr(user, 'is_org_admin', False)
             or getattr(user, 'is_lead_auditor', False)
-            or getattr(user, 'is_org_admin', False)
             or user.is_hod
         )
 
 
-class OrgAdminOrSuperuserMixin(LoginRequiredMixin, UserPassesTestMixin):
+class OrgAdminOnlyMixin(LoginRequiredMixin, UserPassesTestMixin):
+    """Strictly Organization Admins locked to a single organization."""
+
+    def test_func(self):
+        user = self.request.user
+        if not user.is_authenticated or not getattr(user, 'is_org_admin', False):
+            return False
+        from .tenancy import resolve_user_active_organization
+
+        return resolve_user_active_organization(
+            user, organization=getattr(self.request, 'organization', None)
+        ) is not None
+
+
+OrgAdminOrSuperuserMixin = OrgAdminOnlyMixin
+
+
+class SuperadminOrOrgAdminMixin(LoginRequiredMixin, UserPassesTestMixin):
     """Platform Superadmins or an Organization Admin locked to one organization."""
 
     def test_func(self):
@@ -507,30 +529,28 @@ class OrgAdminOrSuperuserMixin(LoginRequiredMixin, UserPassesTestMixin):
         return False
 
 
-class LeadAuditorOrSuperadminMixin(LoginRequiredMixin, UserPassesTestMixin):
-    """External Lead Auditors and Platform Superadmins only."""
+class AuditorOnlyMixin(LoginRequiredMixin, UserPassesTestMixin):
+    """External Lead Auditors and Audit Assistants only."""
 
     def test_func(self):
         user = self.request.user
-        return user.is_authenticated and (
-            getattr(user, 'is_superadmin', False)
-            or getattr(user, 'is_lead_auditor', False)
-        )
+        return user.is_authenticated and getattr(user, 'is_auditor', False)
 
 
-class AuditorOrSuperadminMixin(LoginRequiredMixin, UserPassesTestMixin):
-    """Lead Auditors, Audit Assistants, and Superadmins (blocks Compliance Officers)."""
+class LeadAuditorOnlyMixin(LoginRequiredMixin, UserPassesTestMixin):
+    """External Lead Auditors only."""
 
     def test_func(self):
         user = self.request.user
-        return user.is_authenticated and (
-            getattr(user, 'is_superadmin', False)
-            or getattr(user, 'is_auditor', False)
-        )
+        return user.is_authenticated and getattr(user, 'is_lead_auditor', False)
+
+
+LeadAuditorOrSuperadminMixin = LeadAuditorOnlyMixin
+AuditorOrSuperadminMixin = AuditorOnlyMixin
 
 
 class FinalApprovalMixin(LoginRequiredMixin, UserPassesTestMixin):
-    """Only Lead Auditors and Superadmins can execute final audit/evidence sign-off."""
+    """Only Lead Auditors can execute final audit/evidence sign-off."""
 
     def test_func(self):
         user = self.request.user
@@ -538,11 +558,13 @@ class FinalApprovalMixin(LoginRequiredMixin, UserPassesTestMixin):
 
 
 class TenantAuditorWriteMixin(LoginRequiredMixin, UserPassesTestMixin):
-    """Allow auditors, superadmins, and legacy non-tenant users; block tenant Compliance Officers."""
+    """Allow auditors, Org Admins, and legacy non-tenant users; block Superadmin & tenant Compliance Officers."""
 
     def test_func(self):
         user = self.request.user
         if not user.is_authenticated:
+            return False
+        if getattr(user, 'is_superadmin', False):
             return False
         if _is_tenant_compliance_officer(user):
             return False

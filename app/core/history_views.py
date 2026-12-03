@@ -12,8 +12,9 @@ from django.views.generic import ListView
 
 import simple_history.models as _shm
 
-from core.mixins import SuperuserOnlyMixin, csv_safe
+from core.mixins import OrgAdminOnlyMixin, csv_safe
 from core.models import Organization
+from core.tenancy import resolve_user_active_organization
 
 from .audit_log import (
     AuditLog,
@@ -83,15 +84,18 @@ def _filtered_audit_queryset(request):
         request.GET.get('source'), source_values, 'source', allow_blank=True,
     )
     selected_actor = search_query(request.GET.get('actor', ''))[:150]
-    raw_org = (request.GET.get('org') or '').strip()
-    selected_org = ''
-    if raw_org:
-        selected_org = str(positive_int(raw_org, 'org'))
+    active_org = resolve_user_active_organization(
+        request.user, organization=getattr(request, 'organization', None)
+    )
+    selected_org = str(active_org.pk) if active_org is not None else ''
     q = search_query(request.GET.get('q', ''))
     date_from = _parse_iso_date(request.GET.get('from', ''))
     date_to = _parse_iso_date(request.GET.get('to', ''))
 
-    qs = AuditLog.objects.select_related('actor', 'organization')
+    if active_org is None:
+        qs = AuditLog.objects.none()
+    else:
+        qs = AuditLog.objects.select_related('actor', 'organization').filter(organization=active_org)
     if selected_model:
         if selected_model == 'auth':
             qs = qs.filter(app_label='auth')
@@ -104,8 +108,6 @@ def _filtered_audit_queryset(request):
         qs = qs.filter(source=selected_source)
     if selected_actor:
         qs = qs.filter(actor_username=selected_actor)
-    if selected_org:
-        qs = qs.filter(organization_id=int(selected_org))
     if date_from:
         qs = qs.filter(timestamp__date__gte=date_from)
     if date_to:
@@ -131,7 +133,7 @@ def _filtered_audit_queryset(request):
         'selected_source': selected_source,
         'selected_actor': selected_actor,
         'selected_org': selected_org,
-        'org_choices': list(Organization.objects.order_by('name').values_list('pk', 'name')),
+        'org_choices': [(active_org.pk, active_org.name)] if active_org is not None else [],
         'search_query': q,
         'date_from': date_from.isoformat() if date_from else '',
         'date_to': date_to.isoformat() if date_to else '',
@@ -139,8 +141,8 @@ def _filtered_audit_queryset(request):
     return qs, filters
 
 
-class HistoryListView(SuperuserOnlyMixin, ListView):
-    """Superadmin-only forensic audit log showing WHO, WHAT, WHERE, HOW, and WHEN."""
+class HistoryListView(OrgAdminOnlyMixin, ListView):
+    """Organization-Admin-only forensic audit log scoped strictly to the active organization."""
 
     model = AuditLog
     template_name = 'core/history_list.html'
@@ -153,9 +155,16 @@ class HistoryListView(SuperuserOnlyMixin, ListView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        log_path, jsonl_path = get_audit_log_paths()
+        active_org = resolve_user_active_organization(
+            self.request.user, organization=getattr(self.request, 'organization', None)
+        )
+        base_logs = (
+            AuditLog.objects.filter(organization=active_org)
+            if active_org is not None
+            else AuditLog.objects.none()
+        )
         actor_choices = list(
-            AuditLog.objects.exclude(actor_username='')
+            base_logs.exclude(actor_username='')
             .values_list('actor_username', flat=True)
             .distinct()
             .order_by('actor_username')
@@ -166,27 +175,27 @@ class HistoryListView(SuperuserOnlyMixin, ListView):
             'action_choices': AuditLog.ACTION_CHOICES,
             'source_choices': AuditLog.SOURCE_CHOICES,
             'actor_choices': actor_choices,
-            'total_events': AuditLog.objects.count(),
-            'today_events': AuditLog.objects.filter(timestamp__date=today).count(),
-            'change_events': AuditLog.objects.filter(
+            'total_events': base_logs.count(),
+            'today_events': base_logs.filter(timestamp__date=today).count(),
+            'change_events': base_logs.filter(
                 action__in=('created', 'updated', 'deleted')
             ).count(),
-            'security_events': AuditLog.objects.filter(
+            'security_events': base_logs.filter(
                 action__in=(
                     'login', 'logout', 'login_failed',
                     'password_reset', 'sessions_revoked',
                 )
             ).count(),
-            'log_file_path': str(log_path),
-            'jsonl_file_path': str(jsonl_path),
-            'log_file_exists': log_path.exists(),
-            'jsonl_file_exists': jsonl_path.exists(),
+            'log_file_path': '',
+            'jsonl_file_path': '',
+            'log_file_exists': False,
+            'jsonl_file_exists': False,
         })
         return ctx
 
 
-class HistoryExportView(SuperuserOnlyMixin, View):
-    """Superadmin-only download of filtered CSV or raw .log / .jsonl audit log files."""
+class HistoryExportView(OrgAdminOnlyMixin, View):
+    """Organization-Admin-only download of org-scoped CSV / .log / .jsonl audit logs."""
 
     def get(self, request, *args, **kwargs):
         fmt = choice(
@@ -194,17 +203,8 @@ class HistoryExportView(SuperuserOnlyMixin, View):
             {'csv', 'log', 'jsonl'},
             'format',
         )
-        log_path, jsonl_path = get_audit_log_paths()
 
         if fmt == 'log':
-            if log_path.exists():
-                resp = FileResponse(
-                    open(log_path, 'rb'),
-                    content_type='text/plain; charset=utf-8',
-                    as_attachment=True,
-                    filename='grc_audit_trail.log',
-                )
-                return resp
             qs, _ = _filtered_audit_queryset(request)
             lines = '\n'.join(format_audit_log_line(e) for e in qs[:5000])
             resp = HttpResponse(lines, content_type='text/plain; charset=utf-8')
@@ -212,14 +212,6 @@ class HistoryExportView(SuperuserOnlyMixin, View):
             return resp
 
         if fmt == 'jsonl':
-            if jsonl_path.exists():
-                resp = FileResponse(
-                    open(jsonl_path, 'rb'),
-                    content_type='application/x-ndjson; charset=utf-8',
-                    as_attachment=True,
-                    filename='grc_audit_trail.jsonl',
-                )
-                return resp
             qs, _ = _filtered_audit_queryset(request)
             lines = '\n'.join(format_audit_jsonl_line(e) for e in qs[:5000])
             resp = HttpResponse(lines, content_type='application/x-ndjson; charset=utf-8')

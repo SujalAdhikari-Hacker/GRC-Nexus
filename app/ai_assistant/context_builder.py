@@ -25,10 +25,10 @@ def allowed_ai_action_entities(user, organization=None) -> list[str]:
     """Return workspace entity types ``user`` is permitted to create via AI Co-Pilot."""
     if user is None or not getattr(user, 'is_authenticated', False):
         return []
+    if getattr(user, 'is_superadmin', False):
+        return []
 
     org = resolve_user_active_organization(user, organization=organization)
-    if getattr(user, 'is_superadmin', False):
-        return ['asset', 'risk', 'ticket', 'vendor', 'incident', 'control', 'policy']
 
     if org is not None:
         if not user_can_access_organization(user, org):
@@ -65,7 +65,7 @@ def build_tenant_grc_context(user, organization=None) -> dict:
     if org is not None:
         org_name = org.name
     elif is_super:
-        org_name = 'Platform Global Scope'
+        org_name = 'No Active Workspace (Platform Root)'
     elif is_auditor:
         acc_count = get_accessible_organizations(user).count()
         org_name = f'Assigned Client Portfolio ({acc_count} orgs)' if acc_count else 'No Assigned Organizations'

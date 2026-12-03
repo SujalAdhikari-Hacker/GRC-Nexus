@@ -19,9 +19,10 @@ from core.audit_log import record_audit_event
 from core.correlation import get_framework_coverage
 from core.input_validation import choice, positive_int, search_query
 from core.mixins import (
-    AuditorOrSuperadminMixin,
-    LeadAuditorOrSuperadminMixin,
+    AuditorOnlyMixin,
+    OrgAdminOnlyMixin,
     SuperadminOnlyMixin,
+    SuperadminOrOrgAdminMixin,
 )
 from core.models import Organization, OrganizationMember, User, real_users
 from core.tenancy import (
@@ -63,7 +64,8 @@ class OrganizationForm(forms.ModelForm):
 class InviteNewOrgUserForm(forms.Form):
     ROLE_CHOICES = [
         (User.ROLE_COMPLIANCE_OFFICER, 'Compliance Officer (Locked to this company)'),
-        (User.ROLE_ORG_ADMIN,          'Organization Admin (Company GRC & DB admin)'),
+        (User.ROLE_ORG_ADMIN,          'Organization Admin (Company GRC & Django Base admin)'),
+        (User.ROLE_LEAD_AUDITOR,       'Lead Auditor (External / audit sign-off for this org)'),
         (User.ROLE_AUDIT_ASSISTANT,    'Audit Assistant (Can be assigned multiple companies)'),
     ]
 
@@ -117,52 +119,14 @@ class PlatformOrgAdminForm(forms.Form):
 
 
 class PlatformLeadAuditorForm(forms.Form):
+    """Legacy form retained only to avoid import breakage (creation disabled)."""
     username = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
     email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={'class': 'form-control form-control-sm'}))
     first_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
     last_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
     password = forms.CharField(
         widget=forms.PasswordInput(attrs={'class': 'form-control form-control-sm', 'autocomplete': 'new-password'}),
-        help_text='Minimum 12 characters.',
     )
-
-    def clean_username(self):
-        uname = (self.cleaned_data.get('username') or '').strip()
-        if User.objects.filter(username__iexact=uname).exists():
-            raise forms.ValidationError('A user with this username already exists.')
-        return uname
-
-    def clean_password(self):
-        pw = self.cleaned_data.get('password') or ''
-        validate_password(pw)
-        return pw
-
-
-class PlatformOrgAdminForm(forms.Form):
-    organization = forms.ModelChoiceField(
-        queryset=Organization.objects.all().order_by('name'),
-        widget=forms.Select(attrs={'class': 'form-select form-select-sm'}),
-        empty_label='Select client organization...',
-    )
-    username = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
-    email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={'class': 'form-control form-control-sm'}))
-    first_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
-    last_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
-    password = forms.CharField(
-        widget=forms.PasswordInput(attrs={'class': 'form-control form-control-sm', 'autocomplete': 'new-password'}),
-        help_text='Minimum 12 characters.',
-    )
-
-    def clean_username(self):
-        uname = (self.cleaned_data.get('username') or '').strip()
-        if User.objects.filter(username__iexact=uname).exists():
-            raise forms.ValidationError('A user with this username already exists.')
-        return uname
-
-    def clean_password(self):
-        pw = self.cleaned_data.get('password') or ''
-        validate_password(pw)
-        return pw
 
 
 def _build_org_card_metrics(org: Organization) -> dict:
@@ -212,8 +176,8 @@ def _build_org_card_metrics(org: Organization) -> dict:
     }
 
 
-class PortfolioDashboardView(AuditorOrSuperadminMixin, TemplateView):
-    """Multi-Company Portfolio Home for Lead Auditors, Audit Assistants, and Superadmins."""
+class PortfolioDashboardView(AuditorOnlyMixin, TemplateView):
+    """Multi-Company Portfolio Home for Lead Auditors and Audit Assistants."""
 
     template_name = 'core/portfolio.html'
 
@@ -255,10 +219,10 @@ class PortfolioDashboardView(AuditorOrSuperadminMixin, TemplateView):
 @login_required
 @require_POST
 def switch_organization(request):
-    """Switch active client organization in session (Lead Auditor / Audit Assistant / Superadmin)."""
+    """Switch active client organization in session (Lead Auditor / Audit Assistant only)."""
     user = request.user
     if not getattr(user, 'can_switch_organizations', False):
-        raise PermissionDenied('Compliance Officers cannot switch client organizations.')
+        raise PermissionDenied('Your account role cannot switch client organizations.')
 
     raw_id = (request.POST.get('organization_id') or '').strip()
     next_url = (request.POST.get('next') or '').strip()
@@ -266,14 +230,6 @@ def switch_organization(request):
         next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
     ):
         next_url = ''
-
-    if raw_id == 'global':
-        if not getattr(user, 'is_superadmin', False):
-            raise PermissionDenied('Only Superadmins may switch to Global Platform mode.')
-        request.session.pop('active_organization_id', None)
-        set_current_organization(None)
-        messages.info(request, 'Switched to Global Platform view.')
-        return redirect(next_url or reverse('core:platform_dashboard'))
 
     try:
         org_pk = int(raw_id)
@@ -296,51 +252,50 @@ def exit_organization(request):
     """Return to Layer 1 Hub by clearing the active client organization from session."""
     user = request.user
     if not getattr(user, 'can_switch_organizations', False):
-        raise PermissionDenied('Compliance Officers cannot exit their assigned organization.')
+        raise PermissionDenied('Your account role cannot exit an assigned organization.')
 
     request.session.pop('active_organization_id', None)
     set_current_organization(None)
-    target = (request.POST.get('target') or '').strip()
     messages.info(
         request,
         'Returned to Workspace Hub. Select a client organization to open its GRC workspace.',
     )
-    if target == 'platform' and getattr(user, 'is_superadmin', False):
-        return redirect('core:platform_dashboard')
     return redirect('core:portfolio')
 
 
-class OrganizationCreateView(LeadAuditorOrSuperadminMixin, CreateView):
-    """Onboard a new client organization (Lead Auditor / Superadmin only)."""
+class OrganizationCreateView(SuperadminOnlyMixin, CreateView):
+    """Onboard a new client organization (Platform Superadmin only)."""
 
     model = Organization
     form_class = OrganizationForm
     template_name = 'core/organization_form.html'
 
     def form_valid(self, form):
-        form.instance.created_by_auditor = self.request.user
         response = super().form_valid(form)
         self.object.get_default_department()
-        OrganizationMember.objects.get_or_create(
-            user=self.request.user,
+        record_audit_event(
+            action='created',
+            actor=self.request.user,
+            app_label='core',
+            model_name='organization',
+            model_label='Client Organization',
+            object_id=str(self.object.pk),
+            object_repr=self.object.name,
             organization=self.object,
-            defaults={
-                'role_in_org': User.ROLE_LEAD_AUDITOR,
-                'invited_by': self.request.user,
-            },
+            summary=f'Superadmin created organization "{self.object.name}".',
+            request=self.request,
         )
-        self.request.session['active_organization_id'] = self.object.pk
         messages.success(
             self.request,
-            f'Client organization "{self.object.name}" onboarded and activated.',
+            f'Client organization "{self.object.name}" created. Now provision an Organization Admin for it.',
         )
         return response
 
     def get_success_url(self):
-        return reverse('core:org_members', kwargs={'pk': self.object.pk})
+        return reverse('core:platform_dashboard')
 
 
-class OrganizationUpdateView(LeadAuditorOrSuperadminMixin, UpdateView):
+class OrganizationUpdateView(SuperadminOrOrgAdminMixin, UpdateView):
     """Update a client organization's profile and framework scope."""
 
     model = Organization
@@ -348,6 +303,8 @@ class OrganizationUpdateView(LeadAuditorOrSuperadminMixin, UpdateView):
     template_name = 'core/organization_form.html'
 
     def get_queryset(self):
+        if getattr(self.request.user, 'is_superadmin', False):
+            return Organization.objects.all()
         return get_accessible_organizations(self.request.user)
 
     def form_valid(self, form):
@@ -356,19 +313,21 @@ class OrganizationUpdateView(LeadAuditorOrSuperadminMixin, UpdateView):
         return response
 
     def get_success_url(self):
-        return reverse('core:portfolio')
+        if getattr(self.request.user, 'is_superadmin', False):
+            return reverse('core:platform_dashboard')
+        return reverse('core:dashboard')
 
 
-class OrganizationMembersView(LeadAuditorOrSuperadminMixin, TemplateView):
-    """Invite Compliance Officers / Audit Assistants and manage org team members."""
+class OrganizationMembersView(OrgAdminOnlyMixin, TemplateView):
+    """Organization Admin: create/invite & manage members strictly inside their organization."""
 
     template_name = 'core/organization_members.html'
 
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
-        if not (getattr(request.user, 'is_superadmin', False) or getattr(request.user, 'is_lead_auditor', False)):
-            raise PermissionDenied
+        if not getattr(request.user, 'is_org_admin', False):
+            raise PermissionDenied('Only Organization Admins may manage organization members.')
         self.org = get_object_or_404(
             get_accessible_organizations(request.user),
             pk=kwargs['pk'],
@@ -435,6 +394,7 @@ class OrganizationMembersView(LeadAuditorOrSuperadminMixin, TemplateView):
                     role=cd['role'],
                     account_status='active',
                     department=default_dept,
+                    is_hod=(cd['role'] in (User.ROLE_ORG_ADMIN, User.ROLE_LEAD_AUDITOR)),
                     must_change_password=True,
                 )
                 OrganizationMember.objects.create(
@@ -465,7 +425,7 @@ class OrganizationMembersView(LeadAuditorOrSuperadminMixin, TemplateView):
         if action == 'remove':
             member_id = positive_int(request.POST.get('member_id'), 'member_id')
             member = get_object_or_404(OrganizationMember, pk=member_id, organization=self.org)
-            if member.user_id == request.user.pk and not request.user.is_superadmin:
+            if member.user_id == request.user.pk:
                 messages.error(request, 'You cannot remove yourself from your own organization.')
             else:
                 target_user = member.user
@@ -477,7 +437,7 @@ class OrganizationMembersView(LeadAuditorOrSuperadminMixin, TemplateView):
                 ):
                     target_user.department = None
                     target_user.save(update_fields=['department'])
-                if target_user.is_compliance_officer:
+                if target_user.is_compliance_officer or target_user.is_org_admin:
                     target_user.revoke_sessions()
                 messages.success(request, f'Removed {uname} from {self.org.name}.')
             return redirect('core:org_members', pk=self.org.pk)
@@ -486,16 +446,16 @@ class OrganizationMembersView(LeadAuditorOrSuperadminMixin, TemplateView):
         return redirect('core:org_members', pk=self.org.pk)
 
 
-class OrganizationFrameworksView(LeadAuditorOrSuperadminMixin, TemplateView):
-    """Assign GRC compliance frameworks to a specific client organization."""
+class OrganizationFrameworksView(OrgAdminOnlyMixin, TemplateView):
+    """Organization Admin: assign GRC compliance frameworks to their organization."""
 
     template_name = 'core/organization_frameworks.html'
 
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
-        if not (getattr(request.user, 'is_superadmin', False) or getattr(request.user, 'is_lead_auditor', False)):
-            raise PermissionDenied
+        if not getattr(request.user, 'is_org_admin', False):
+            raise PermissionDenied('Only Organization Admins may manage organization frameworks.')
         self.org = get_object_or_404(
             get_accessible_organizations(request.user),
             pk=kwargs['pk'],
@@ -550,52 +510,31 @@ class OrganizationFrameworksView(LeadAuditorOrSuperadminMixin, TemplateView):
 
 
 class PlatformAdminDashboardView(SuperadminOnlyMixin, TemplateView):
-    """Superadmin Platform Management Panel: analytics, Lead Auditors & global organizations."""
+    """Superadmin Platform Hub: strictly Organization & Organization Admin creation/status."""
 
     template_name = 'core/platform_dashboard.html'
 
     def get_context_data(self, **kwargs):
-        from core.audit_log import AuditLog
-
         ctx = super().get_context_data(**kwargs)
         all_orgs = list(
-            Organization.objects.select_related('created_by_auditor')
-            .prefetch_related('memberships', 'assigned_frameworks')
-            .order_by('name')
-        )
-        lead_auditors = list(
-            real_users()
-            .filter(role=User.ROLE_LEAD_AUDITOR)
-            .prefetch_related('organization_memberships', 'created_organizations')
-            .order_by('username')
+            Organization.objects.prefetch_related('memberships').order_by('name')
         )
         org_admins = list(
             real_users()
-            .filter(role=User.ROLE_ORG_ADMIN)
+            .filter(role=User.ROLE_ORG_ADMIN, is_superuser=False)
             .select_related('department__organization')
             .prefetch_related('organization_memberships__organization')
             .order_by('username')
         )
-        assistants = real_users().filter(role=User.ROLE_AUDIT_ASSISTANT).count()
-        officers = real_users().filter(role=User.ROLE_COMPLIANCE_OFFICER).count()
 
-        today = timezone.localdate()
         ctx.update({
             'all_orgs': all_orgs,
-            'lead_auditors': lead_auditors,
             'org_admins': org_admins,
-            'auditor_form': kwargs.get('auditor_form') or PlatformLeadAuditorForm(),
             'org_admin_form': kwargs.get('org_admin_form') or PlatformOrgAdminForm(),
             'total_orgs': len(all_orgs),
             'active_orgs': sum(1 for o in all_orgs if o.status == 'active'),
-            'lead_auditor_count': len(lead_auditors),
+            'onboarding_orgs': sum(1 for o in all_orgs if o.status == 'onboarding'),
             'org_admin_count': len(org_admins),
-            'pending_auditors_count': sum(1 for u in lead_auditors if u.account_status == 'pending'),
-            'assistant_count': assistants,
-            'officer_count': officers,
-            'global_audits_count': Audit.objects.count(),
-            'global_open_risks_count': Risk.objects.exclude(status='closed').count(),
-            'today_audit_events': AuditLog.objects.filter(timestamp__date=today).count(),
         })
         return ctx
 
@@ -603,40 +542,11 @@ class PlatformAdminDashboardView(SuperadminOnlyMixin, TemplateView):
 @login_required
 @require_POST
 def platform_create_lead_auditor(request):
-    """Create a new Lead Auditor account from the Superadmin Platform Panel."""
-    if not getattr(request.user, 'is_superadmin', False):
-        raise PermissionDenied
-    form = PlatformLeadAuditorForm(request.POST)
-    if not form.is_valid():
-        view = PlatformAdminDashboardView()
-        view.request = request
-        return view.render_to_response(view.get_context_data(auditor_form=form))
-
-    cd = form.cleaned_data
-    auditor = User.objects.create_user(
-        username=cd['username'],
-        email=cd.get('email', ''),
-        password=cd['password'],
-        first_name=cd.get('first_name', ''),
-        last_name=cd.get('last_name', ''),
-        role=User.ROLE_LEAD_AUDITOR,
-        account_status='active',
-        is_hod=True,
-        must_change_password=True,
+    """Disabled: Superadmins only create Organizations and Organization Admins."""
+    raise PermissionDenied(
+        'Platform Superadmins can only create Organizations and Organization Admins. '
+        'Organization Admins manage Lead Auditors within each organization.'
     )
-    record_audit_event(
-        action='created',
-        actor=request.user,
-        app_label='core',
-        model_name='user',
-        model_label='User',
-        object_id=str(auditor.pk),
-        object_repr=auditor.username,
-        summary=f'Superadmin created Lead Auditor {auditor.username}.',
-        request=request,
-    )
-    messages.success(request, f'Lead Auditor "{auditor.username}" created.')
-    return redirect('core:platform_dashboard')
 
 
 @login_required
@@ -691,12 +601,12 @@ def platform_create_org_admin(request):
 @login_required
 @require_POST
 def platform_auditor_action(request, pk):
-    """Approve, suspend, reactivate, or revoke sessions on a Lead Auditor account."""
+    """Approve, suspend, reactivate, or revoke sessions on an Organization Admin account."""
     if not getattr(request.user, 'is_superadmin', False):
         raise PermissionDenied
     target = get_object_or_404(real_users(), pk=pk)
-    if target.is_superadmin:
-        raise PermissionDenied('Cannot suspend/modify Superadmin accounts from this panel.')
+    if target.is_superadmin or target.role != User.ROLE_ORG_ADMIN:
+        raise PermissionDenied('Superadmins may only manage Organization Admin accounts here.')
 
     action = choice(
         request.POST.get('action'),

@@ -17,6 +17,7 @@ from core.correlation import get_framework_coverage
 from core.dashboard_data import compute_trends
 from core.mixins import (
     HODOrSuperuserMixin,
+    OrgAdminOnlyMixin,
     OrgAdminOrSuperuserMixin,
     SuperuserOnlyMixin,
     scope_queryset,
@@ -49,6 +50,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     template_name = 'core/dashboard.html'
 
     def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated and getattr(request.user, 'is_superadmin', False):
+            return redirect('core:platform_dashboard')
         if (
             request.user.is_authenticated
             and getattr(request.user, 'is_auditor', False)
@@ -458,7 +461,7 @@ def global_search(request):
 # ADMIN UI — users / departments / roles
 # ============================================================
 
-class UserListView(HODOrSuperuserMixin, ListView):
+class UserListView(OrgAdminOnlyMixin, ListView):
     model = User
     template_name = 'core/users_list.html'
     context_object_name = 'users'
@@ -596,11 +599,9 @@ class UserUpdateView(OrgAdminOrSuperuserMixin, UpdateView):
         )
         if active_org is not None:
             qs = organization_users_queryset(active_org, qs)
-        if not getattr(self.request.user, 'is_superadmin', False):
-            qs = qs.filter(is_superuser=False).exclude(
-                role__in=(User.ROLE_SUPERADMIN, User.ROLE_LEAD_AUDITOR, User.ROLE_AUDIT_ASSISTANT)
-            )
-        return qs
+        else:
+            return qs.none()
+        return qs.filter(is_superuser=False).exclude(role=User.ROLE_SUPERADMIN)
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -623,7 +624,7 @@ class UserUpdateView(OrgAdminOrSuperuserMixin, UpdateView):
         return ctx
 
 
-class DepartmentListView(HODOrSuperuserMixin, ListView):
+class DepartmentListView(OrgAdminOnlyMixin, ListView):
     model = Department
     template_name = 'core/departments_list.html'
     context_object_name = 'departments'
@@ -717,7 +718,7 @@ class HelpView(LoginRequiredMixin, TemplateView):
     template_name = 'core/help.html'
 
 
-class RolesPermissionsView(HODOrSuperuserMixin, TemplateView):
+class RolesPermissionsView(OrgAdminOnlyMixin, TemplateView):
     template_name = 'core/roles_permissions.html'
 
     def get_context_data(self, **kwargs):
@@ -748,26 +749,24 @@ class RolesPermissionsView(HODOrSuperuserMixin, TemplateView):
                 'label': 'Superadmin',
                 'badge_class': 'bg-danger',
                 'user_count': all_users.filter(Q(is_superuser=True) | Q(role=User.ROLE_SUPERADMIN)).distinct().count(),
-                'scope': 'Global (platform-wide, all organizations)',
+                'scope': 'Platform Root ONLY (Django Base /admin/ & /platform/)',
                 'permissions': [
-                    'Platform Admin Panel, system configuration & GitHub release update checks',
-                    'Provision, approve, suspend, and revoke sessions on Lead Auditor accounts',
-                    'Global forensic Audit Logs & all client organizations (support access)',
+                    'Login to Django Base (/admin/) and Platform Overview (/platform/)',
+                    'Create Organizations and provision Organization Admins (ORG_ADMIN)',
                 ],
-                'restrictions': 'None (full system owner)',
+                'restrictions': 'Zero access to tenant GRC modules, /org-admin/db/, AI Co-Pilot, audits, risks, assets, or org users',
             },
             {
                 'code': User.ROLE_LEAD_AUDITOR,
                 'label': 'Lead Auditor',
                 'badge_class': 'bg-primary',
                 'user_count': all_users.filter(role=User.ROLE_LEAD_AUDITOR, is_superuser=False).count(),
-                'scope': 'Multi-Organization (all created or assigned client companies)',
+                'scope': 'Multi-Organization (assigned client companies only)',
                 'permissions': [
-                    'Client Portfolio Hub & workspace switching across client organizations',
-                    'Onboard client companies, assign GRC frameworks & invite team members',
-                    'Full audit/risk/control authority and final sign-off/approval',
+                    'Client Portfolio Hub & workspace switching across assigned organizations',
+                    'Full audit/risk/control execution and final audit/evidence/policy sign-off',
                 ],
-                'restrictions': 'No access to Platform Admin, Global Audit Logs, or System Updates',
+                'restrictions': 'No admin privileges: cannot create orgs, invite/manage users, or access /admin/ or /org-admin/db/',
             },
             {
                 'code': User.ROLE_AUDIT_ASSISTANT,
@@ -780,20 +779,20 @@ class RolesPermissionsView(HODOrSuperuserMixin, TemplateView):
                     'Preliminary evidence verification, review notes & draft findings',
                     'Submit audits and findings for Lead Auditor final review',
                 ],
-                'restrictions': 'Cannot create/delete orgs, invite users, delete frameworks/findings, or give final sign-off',
+                'restrictions': 'No admin privileges: cannot create/delete orgs, manage users, or give final sign-off',
             },
             {
                 'code': User.ROLE_ORG_ADMIN,
                 'label': 'Organization Admin',
                 'badge_class': 'bg-dark',
                 'user_count': all_users.filter(role=User.ROLE_ORG_ADMIN, is_superuser=False).count(),
-                'scope': 'Strictly Single-Organization (locked admin for 1 client company)',
+                'scope': 'Strictly Single-Organization (sole admin for 1 client company)',
                 'permissions': [
-                    'Create & manage users, departments, roles, and password/2FA resets for their organization',
-                    'Manage company-specific Django Base & catalogs (Vendors, Asset/Risk/Policy Categories, Risk Appetite)',
-                    'Full GRC operations inside their own organization (Assets, Vendors, Risks, Controls, Incidents, Audits)',
+                    'Full organization-only Django Base (/org-admin/db/) & catalog management (Vendors, Categories, Risk Appetite)',
+                    'Create & manage org users (Compliance Officers, Audit Assistants, Lead Auditors, co-Admins), departments, & org Audit Logs',
+                    'Full GRC operations & configuration strictly inside their assigned organization',
                 ],
-                'restrictions': 'Zero cross-org visibility; cannot switch orgs, view Global Logs/Platform Admin, or manage Auditors/Superadmins',
+                'restrictions': 'Zero cross-org visibility; cannot switch orgs, access global /admin/, /platform/, or Superadmins',
             },
             {
                 'code': User.ROLE_COMPLIANCE_OFFICER,

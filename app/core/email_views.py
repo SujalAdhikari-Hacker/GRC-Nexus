@@ -7,12 +7,12 @@ from django.urls import reverse
 from django.views import View
 
 from .email_config import describe, send_test_message
-from .mixins import SuperuserOnlyMixin
+from .mixins import OrgAdminOnlyMixin
 from .settings_forms import EmailSettingsForm
 from .settings_model import EmailSettings
 
 
-class EmailSettingsView(SuperuserOnlyMixin, View):
+class EmailSettingsView(OrgAdminOnlyMixin, View):
     """Configure the organisation-wide SMTP relay."""
 
     template_name = 'core/email_settings.html'
@@ -48,7 +48,7 @@ class EmailSettingsView(SuperuserOnlyMixin, View):
         return render(request, self.template_name, self._context(form))
 
 
-class SendSMTPTestView(SuperuserOnlyMixin, View):
+class SendSMTPTestView(OrgAdminOnlyMixin, View):
     """Send a test message through the saved SMTP configuration."""
 
     def post(self, request):

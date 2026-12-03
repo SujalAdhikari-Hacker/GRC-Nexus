@@ -12,23 +12,23 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div>
-        <h5 class="mb-0">Roles &amp; Permissions (4-Tier Multi-Tenant RBAC)</h5>
+        <h5 class="mb-0">Roles &amp; Permissions (5-Tier Multi-Tenant RBAC)</h5>
         <small class="text-muted">
             {% if active_org_scoped %}
-                User and group counts scoped to {{ active_org_scoped.name }}
+                User and role counts scoped strictly to {{ active_org_scoped.name }}
             {% else %}
-                Platform-wide access control architecture across client organizations
+                Multi-tenant access control architecture across client organizations
             {% endif %}
         </small>
     </div>
-    {% if is_superadmin %}
-    <a href="{% url 'core:platform_dashboard' %}" class="btn btn-sm btn-outline-dark">Manage Auditors &amp; Platform</a>
+    {% if is_org_admin %}
+    <a href="/org-admin/db/" class="btn btn-sm btn-outline-dark">Open Org Django Base</a>
     {% endif %}
 </div>
 
 <div class="card mb-3">
     <div class="card-body small text-muted">
-        <strong>How roles work:</strong> Access is enforced across views, queryset scoping, and PostgreSQL Row-Level Security (RLS) using the 4-tier RBAC roles below. Legacy department permission groups have been retired.
+        <strong>How roles work:</strong> Access is enforced across views, queryset scoping, and PostgreSQL Row-Level Security (RLS) using the 5-tier RBAC roles below.
     </div>
 </div>
 
@@ -62,9 +62,6 @@
 {% if rows %}
 <div class="d-flex justify-content-between align-items-center mb-2">
     <h6 class="mb-0 text-muted">Custom Permission Groups ({{ total_groups }})</h6>
-    {% if user.is_superuser %}
-    <a href="{% url 'admin:auth_group_changelist' %}" class="btn btn-sm btn-outline-secondary">Manage in Django admin</a>
-    {% endif %}
 </div>
 <div class="row g-3">
     {% for row in rows %}

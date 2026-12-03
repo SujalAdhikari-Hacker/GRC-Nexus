@@ -113,13 +113,13 @@ client. `SensitiveDataFilter` redacts passwords, tokens, cookies, API keys and
 
 ## 6. Database row-level security & Admin boundaries
 
-All multi-tenant business tables (`Organization`-owned records including assets, vendors, categories, policies, risks, controls, findings, audits, tickets, incidents, KRIs, notifications, and `AIChatMessage`) enforce `FORCE ROW LEVEL SECURITY` via `grc_can_access_org(bigint)` and/or `grc_dept_isolation` policies. `RLSMiddleware` sets `app.bypass_rls=off`, `app.organization_id`, `app.department_id`, and `app.user_id` for every ordinary HTTP request, including anonymous requests. The connection starts with bypass on only for migrations and privileged management commands. Re-apply policies after a schema change with:
+All multi-tenant business tables (`Organization`-owned records including assets, vendors, categories, policies, risks, controls, findings, audits, tickets, incidents, KRIs, notifications, and `AIChatMessage`) enforce `FORCE ROW LEVEL SECURITY` via `grc_can_access_org(bigint)` and/or `grc_dept_isolation` policies. `RLSMiddleware` sets `app.bypass_rls=off`, `app.organization_id`, `app.department_id`, `app.user_id`, and `app.is_org_admin` for every ordinary HTTP request, including anonymous requests; `core_auditlog` and `core_usermfa` allow `ORG_ADMIN` read/MFA-management access strictly scoped to their own organization's non-superuser records. The connection starts with bypass on only for migrations and privileged management commands. Re-apply policies after a schema change with:
 
 ```bash
 docker compose exec web python manage.py enable_rls
 ```
 
-Global Django Admin (`/admin/`) is restricted strictly to active Superusers (`is_staff=True` and `is_superuser=True`). Organization Administrators (`ORG_ADMIN`, `is_staff=False`) manage only their active tenant's catalogs and records through the isolated Organization Django Base (`/org-admin/db/`).
+Global Django Admin (`/admin/`) is restricted strictly to active Superadmins (`is_superuser=True`) and registers only `Organization`, `OrganizationMember`, and `User` for provisioning Organizations and `ORG_ADMIN` accounts (Superadmins have zero access to tenant GRC data, modules, or `/org-admin/db/`). Organization Administrators (`ORG_ADMIN`, `is_staff=False`) hold exclusive tenant-admin authority inside their single assigned organization—including user/role management, org-scoped `/history/`, and the isolated Organization Django Base (`/org-admin/db/`).
 
 ## 7. Dependency and release checks
 

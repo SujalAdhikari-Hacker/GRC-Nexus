@@ -235,8 +235,6 @@ def _resolve_risk_department(user, organization):
             return user_dept
     if organization is not None:
         return organization.get_default_department()
-    if getattr(user, 'is_superuser', False):
-        return Department.objects.order_by('id').first()
     return None
 
 
@@ -603,8 +601,8 @@ def ai_execute_action_view(request):
 @login_required
 @require_POST
 def ai_kb_reload_view(request):
-    if not getattr(request.user, 'is_superuser', False):
-        raise PermissionDenied('Only Superadmins can trigger AI knowledge base re-indexing.')
+    if not getattr(request.user, 'is_org_admin', False):
+        raise PermissionDenied('Only Organization Admins can trigger AI knowledge base re-indexing.')
 
     res = ai_reload_kb()
     if not res.get('ok'):

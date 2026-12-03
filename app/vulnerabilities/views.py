@@ -354,9 +354,9 @@ class LiveCVEFeedView(LoginRequiredMixin, ListView):
 @login_required
 @require_POST
 def sync_recent_cves_view(request):
-    """Superuser-only trigger to pull recent CVEs from NVD."""
-    if not request.user.is_superuser:
-        raise PermissionDenied('Only superadmins can sync live CVE feeds.')
+    """Organization-Admin-only trigger to pull recent CVEs from NVD."""
+    if not getattr(request.user, 'is_org_admin', False):
+        raise PermissionDenied('Only Organization Admins can sync live CVE feeds.')
 
     try:
         call_command('sync_recent_cves', days=7)

@@ -92,7 +92,7 @@
                         {% endif %}
                     </td>
                     <td class="text-end text-nowrap">
-                        {% if is_superadmin or not u.is_superadmin and not u.is_auditor %}
+                        {% if is_org_admin and not u.is_superadmin %}
                         <div class="d-inline-flex gap-1">
                             {% if u.mfa and u.mfa.enabled %}
                             <form method="post" action="{% url 'core:user_remove_mfa' u.pk %}" class="m-0">

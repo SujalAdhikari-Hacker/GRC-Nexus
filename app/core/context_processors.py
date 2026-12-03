@@ -8,6 +8,20 @@ def pending_actions(request):
     user = getattr(request, 'user', None)
     if user is None or not user.is_authenticated:
         return {}
+    if getattr(user, 'is_superadmin', False):
+        zero = {'count': 0, 'items': []}
+        return {
+            'pending_assets': zero,
+            'pending_vendors': zero,
+            'pending_policies': zero,
+            'pending_controls': zero,
+            'pending_risks': zero,
+            'pending_kris': zero,
+            'pending_audits': zero,
+            'pending_inventory_total': 0,
+            'pending_risk_controls_total': 0,
+            'pending_audit_total': 0,
+        }
 
     from core.pending_actions import all_pending
     from core.tenancy import get_accessible_organizations, resolve_user_active_organization
@@ -77,7 +91,7 @@ def _notification_snapshot(request):
     }
 
     user = getattr(request, 'user', None)
-    if user is None or not user.is_authenticated:
+    if user is None or not user.is_authenticated or getattr(user, 'is_superadmin', False):
         setattr(request, _SNAPSHOT_ATTR, empty)
         return empty
 
@@ -249,17 +263,21 @@ def tenant_context(request):
         '/portfolio/',
         '/platform/',
         '/organizations/',
-        '/system/updates/',
-    )) or (is_superadmin and path.startswith('/history/'))
+    ))
 
     in_workspace_hub = bool(
         is_auth
-        and can_switch
         and (
-            is_hub_route
+            is_superadmin
             or (
-                active_org is None
-                and (getattr(user, 'is_auditor', False) or bool(accessible_orgs))
+                can_switch
+                and (
+                    is_hub_route
+                    or (
+                        active_org is None
+                        and (getattr(user, 'is_auditor', False) or bool(accessible_orgs))
+                    )
+                )
             )
         )
     )
@@ -302,7 +320,7 @@ def update_context(request):
     user = getattr(request, 'user', None)
     if user is None or not getattr(user, 'is_authenticated', False):
         return empty
-    if not getattr(user, 'is_superadmin', False):
+    if not getattr(user, 'is_org_admin', False):
         return empty
 
     try:

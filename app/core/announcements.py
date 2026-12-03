@@ -32,8 +32,10 @@ AUDIENCE_USERS = 'users'
 def _can_address_org(user, organization=None):
     """Return True if ``user`` can broadcast across departments in ``organization``."""
     if getattr(user, 'is_superadmin', False):
-        return True
-    if organization is not None and getattr(user, 'is_lead_auditor', False):
+        return False
+    if organization is not None and (
+        getattr(user, 'is_org_admin', False) or getattr(user, 'is_lead_auditor', False)
+    ):
         from .tenancy import user_can_access_organization
         return user_can_access_organization(user, organization)
     return False
@@ -43,6 +45,8 @@ def allowed_audiences(user, organization=None):
     """Audience keys this user may pick, in display order."""
     from .tenancy import resolve_user_active_organization
 
+    if getattr(user, 'is_superadmin', False):
+        return []
     org = resolve_user_active_organization(user, organization=organization)
     if _can_address_org(user, org):
         choices = [AUDIENCE_ALL]
@@ -103,10 +107,10 @@ def visible_departments(user, organization=None):
         return qs.none()
 
     qs = Department.objects.order_by('name')
-    if getattr(user, 'is_auditor', False):
+    if getattr(user, 'is_superadmin', False) or getattr(user, 'is_auditor', False):
         return qs.none()
-    if user.is_superuser:
-        return qs
+    if getattr(user, 'is_org_admin', False):
+        return qs.none()
     if user.department_id:
         return qs.filter(pk=user.department_id)
     return qs.none()
@@ -115,6 +119,9 @@ def visible_departments(user, organization=None):
 def selectable_users(user, organization=None):
     """People this user may message directly."""
     from .tenancy import organization_users_queryset, resolve_user_active_organization
+
+    if getattr(user, 'is_superadmin', False):
+        return User.objects.none()
 
     org = resolve_user_active_organization(user, organization=organization)
     if org is not None:
@@ -126,10 +133,8 @@ def selectable_users(user, organization=None):
         return qs.none()
 
     qs = User.objects.filter(is_active=True).select_related('department')
-    if getattr(user, 'is_auditor', False):
+    if getattr(user, 'is_auditor', False) or getattr(user, 'is_org_admin', False):
         return qs.none()
-    if user.is_superuser:
-        return qs.order_by('username')
     if user.department_id:
         return qs.filter(department_id=user.department_id).order_by('username')
     return qs.none()

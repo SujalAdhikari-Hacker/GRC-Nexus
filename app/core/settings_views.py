@@ -39,6 +39,12 @@ def settings_view(request):
         form = UserPreferenceForm(instance=pref)
 
     idle_secs, abs_secs = session_timeouts_for_user(request.user)
+    from .tenancy import resolve_user_active_organization
+
+    active_org = resolve_user_active_organization(
+        request.user, organization=getattr(request, 'organization', None)
+    )
+    is_org_admin = bool(getattr(request.user, 'is_org_admin', False) and active_org is not None)
     ctx = {
         'form': form,
         'pref': pref,
@@ -48,7 +54,7 @@ def settings_view(request):
         'user_timezone': timezone.get_current_timezone(),
         'server_timezone': timezone.get_default_timezone(),
         'email_status': describe_for_user(request.user),
-        'org_profile': OrganisationProfile.get() if request.user.is_superuser else None,
+        'org_profile': OrganisationProfile.get(organization=active_org) if is_org_admin else None,
         'session_idle_minutes': idle_secs // 60,
         'session_absolute_hours': abs_secs // 3600,
     }
@@ -58,13 +64,20 @@ def settings_view(request):
 @login_required
 @require_POST
 def send_board_report_now(request):
-    """Trigger immediate generation & email delivery of the executive board PDF pack."""
-    if not request.user.is_superuser:
-        raise PermissionDenied('Only superadmins can trigger board report delivery.')
+    """Trigger immediate generation & email delivery of the active org executive board PDF pack."""
+    from .tenancy import resolve_user_active_organization
+
+    if not getattr(request.user, 'is_org_admin', False):
+        raise PermissionDenied('Only Organization Admins can trigger board report delivery.')
 
     from core.management.commands.send_board_report import resolve_board_recipients
 
-    org = OrganisationProfile.get()
+    active_org = resolve_user_active_organization(
+        request.user, organization=getattr(request, 'organization', None)
+    )
+    if active_org is None:
+        raise PermissionDenied('Active organization is required.')
+    org = OrganisationProfile.get(organization=active_org)
     recipients = resolve_board_recipients(org)
     if not recipients:
         messages.error(
@@ -73,7 +86,7 @@ def send_board_report_now(request):
         )
         return redirect(reverse('core:settings'))
 
-    call_command('send_board_report', force=True)
+    call_command('send_board_report', force=True, org_id=active_org.pk)
     messages.success(
         request,
         f'Board report PDF pack sent to {len(recipients)} recipient(s).',

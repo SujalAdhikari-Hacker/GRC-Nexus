@@ -194,7 +194,7 @@ class User(AbstractUser):
 
     @property
     def can_admin_organization(self) -> bool:
-        return bool(self.is_superadmin or self.is_org_admin)
+        return bool(self.is_org_admin)
 
     @property
     def is_auditor(self) -> bool:
@@ -202,11 +202,11 @@ class User(AbstractUser):
 
     @property
     def can_switch_organizations(self) -> bool:
-        return bool(self.is_superadmin or self.is_lead_auditor or self.is_audit_assistant)
+        return bool(self.is_lead_auditor or self.is_audit_assistant)
 
     @property
     def can_final_approve(self) -> bool:
-        return bool(self.is_superadmin or self.is_lead_auditor)
+        return bool(self.is_lead_auditor)
 
     @property
     def role_label(self) -> str:

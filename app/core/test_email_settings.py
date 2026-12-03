@@ -197,12 +197,20 @@ class BackendSelectionTests(TestCase):
 class EmailSettingsViewTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.dept = Department.objects.create(name='Email Dept')
+        from core.models import Organization, OrganizationMember
+
+        cls.org = Organization.objects.create(name='Email Org')
+        cls.dept = Department.objects.create(name='Email Dept', organization=cls.org)
         cls.plain = User.objects.create_user(
             'email_plain', 'plain@everest.local', 'pw', department=cls.dept,
         )
+        cls.org_admin = User.objects.create_user(
+            'email_org_admin', 'admin@everest.local', 'pw',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.org_admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
         cls.superuser = User.objects.create_superuser(
-            'email_admin', 'admin@everest.local', 'pw',
+            'email_super', 'super@everest.local', 'pw',
         )
 
     def setUp(self):
@@ -213,20 +221,21 @@ class EmailSettingsViewTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn('/login/', response['Location'])
 
-    def test_non_superuser_is_forbidden(self):
-        self.client.force_login(self.plain)
-        response = self.client.get(reverse('core:email_settings'))
-        self.assertEqual(response.status_code, 403)
+    def test_non_org_admin_is_forbidden(self):
+        for actor in (self.plain, self.superuser):
+            self.client.force_login(actor)
+            response = self.client.get(reverse('core:email_settings'))
+            self.assertEqual(response.status_code, 403)
 
-    def test_superuser_sees_the_form(self):
-        self.client.force_login(self.superuser)
+    def test_org_admin_sees_the_form(self):
+        self.client.force_login(self.org_admin)
         response = self.client.get(reverse('core:email_settings'))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'SMTP server')
         self.assertContains(response, 'Send a test message')
 
     def test_post_saves_and_encrypts_password(self):
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin)
         response = self.client.post(reverse('core:email_settings'), {
             'is_enabled': 'on',
             'host': '192.168.56.10',
@@ -245,14 +254,14 @@ class EmailSettingsViewTests(TestCase):
         self.assertEqual(cfg.host, '192.168.56.10')
         self.assertEqual(cfg.password, 's3cret')
         self.assertNotIn('s3cret', cfg.password_encrypted)
-        self.assertEqual(cfg.updated_by, self.superuser)
+        self.assertEqual(cfg.updated_by, self.org_admin)
 
     def test_blank_password_keeps_the_existing_one(self):
         cfg = EmailSettings.get_solo()
         cfg.set_password('original')
         cfg.save()
 
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin)
         self.client.post(reverse('core:email_settings'), {
             'is_enabled': 'on',
             'host': '192.168.56.10',
@@ -268,7 +277,7 @@ class EmailSettingsViewTests(TestCase):
         self.assertEqual(EmailSettings.get_solo().password, 'original')
 
     def test_test_send_requires_enabled_smtp(self):
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin)
         response = self.client.post(reverse('core:send_smtp_test'), {
             'recipient': 'someone@everest.local',
         })
@@ -281,7 +290,7 @@ class EmailSettingsViewTests(TestCase):
         cfg.host = '192.168.56.10'
         cfg.save()
 
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin)
         self.client.post(reverse('core:send_smtp_test'), {
             'recipient': 'not-an-address',
         })
@@ -295,7 +304,7 @@ class EmailSettingsViewTests(TestCase):
         cfg.from_email = 'no-reply@everest.local'
         cfg.save()
 
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin)
         with mock.patch('core.emails.build_connection', locmem_connection):
             response = self.client.post(reverse('core:send_smtp_test'), {
                 'recipient': 'someone@everest.local',

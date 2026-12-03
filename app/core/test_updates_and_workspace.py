@@ -34,6 +34,15 @@ class GitHubUpdateCheckerTests(TestCase):
     def setUpTestData(cls):
         cls.pw = 'StrongPass!9876'
         cls.superadmin = User.objects.create_superuser('upd_super', 'upds@example.com', cls.pw)
+        cls.org = Organization.objects.create(name='Updates Org', industry='Tech')
+        cls.dept = cls.org.get_default_department()
+        cls.org_admin = User.objects.create_user(
+            'upd_org_admin', 'updoa@example.com', cls.pw,
+            role=User.ROLE_ORG_ADMIN, department=cls.dept, is_hod=True,
+        )
+        OrganizationMember.objects.create(
+            user=cls.org_admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN,
+        )
         cls.lead = User.objects.create_user(
             'upd_lead', 'updl@example.com', cls.pw,
             role=User.ROLE_LEAD_AUDITOR, is_hod=True,
@@ -64,9 +73,12 @@ class GitHubUpdateCheckerTests(TestCase):
         self.assertEqual(res['latest_version'], '4.2.0')
         self.assertTrue(res['update_available'])
 
-        # Superadmin sees automatic prompt banner on Platform Admin
+        # Org Admin sees automatic prompt banner on Dashboard; Superadmin is blocked from updates
         self.client.force_login(self.superadmin)
-        plat = self.client.get(reverse('core:platform_dashboard'))
+        self.assertEqual(self.client.get(reverse('core:system_updates')).status_code, 403)
+
+        self.client.force_login(self.org_admin)
+        plat = self.client.get(reverse('core:dashboard'))
         self.assertEqual(plat.status_code, 200)
         self.assertContains(plat, 'id="updatePromptBanner"')
         self.assertContains(plat, 'v4.2.0')
@@ -74,17 +86,17 @@ class GitHubUpdateCheckerTests(TestCase):
         # Dismiss v4.2.0 -> banner disappears
         dismiss_resp = self.client.post(
             reverse('core:system_updates_dismiss'),
-            {'version': '4.2.0', 'next': reverse('core:platform_dashboard')},
+            {'version': '4.2.0', 'next': reverse('core:dashboard')},
         )
-        self.assertRedirects(dismiss_resp, reverse('core:platform_dashboard'), fetch_redirect_response=False)
-        plat_after = self.client.get(reverse('core:platform_dashboard'))
+        self.assertRedirects(dismiss_resp, reverse('core:dashboard'), fetch_redirect_response=False)
+        plat_after = self.client.get(reverse('core:dashboard'))
         self.assertNotContains(plat_after, 'id="updatePromptBanner"')
 
-        # When v4.3.0 is released on GitHub, Superadmin is automatically prompted again!
+        # When v4.3.0 is released on GitHub, Org Admin is automatically prompted again!
         payload_next = {**payload, 'tag_name': 'v4.3.0', 'name': 'GRC Nexus v4.3.0'}
         with patch('core.updates.urlopen', return_value=_FakeHTTPResponse(payload_next)):
             check_github_release(force=True)
-        plat_next = self.client.get(reverse('core:platform_dashboard'))
+        plat_next = self.client.get(reverse('core:dashboard'))
         self.assertContains(plat_next, 'id="updatePromptBanner"')
         self.assertContains(plat_next, 'v4.3.0')
 
@@ -117,8 +129,8 @@ class GitHubUpdateCheckerTests(TestCase):
         )
 
     def test_manual_check_button_clears_dismissal_and_shows_message(self):
-        self.client.force_login(self.superadmin)
-        pref = UserPreference.get_for(self.superadmin)
+        self.client.force_login(self.org_admin)
+        pref = UserPreference.get_for(self.org_admin)
         pref.dismissed_update_version = '4.2.0'
         pref.save()
 
@@ -174,11 +186,12 @@ class TwoLayerWorkspaceFlowTests(TestCase):
             gate_resp = self.client.get(url)
             self.assertRedirects(gate_resp, reverse('core:portfolio'), fetch_redirect_response=False)
 
-        # Superadmin with organizations in system is also gated from raw GRC pages until picking a client
+        # Superadmin is strictly blocked from GRC pages (403) and `/` redirects to /platform/
         self.client.force_login(self.superadmin)
+        self.assertEqual(self.client.get(reverse('assets:list')).status_code, 403)
         self.assertRedirects(
-            self.client.get(reverse('assets:list')),
-            reverse('core:portfolio'),
+            self.client.get(reverse('core:dashboard')),
+            reverse('core:platform_dashboard'),
             fetch_redirect_response=False,
         )
 
@@ -226,15 +239,19 @@ class TwoLayerWorkspaceFlowTests(TestCase):
         p_b = OrganisationProfile.get(organization=org_b)
         self.assertNotEqual(p_a.pk, p_b.pk)
 
-        self.client.force_login(self.superadmin)
+        org_admin_a = User.objects.create_user(
+            'tl_org_admin', 'tloa@example.com', self.pw,
+            role=User.ROLE_ORG_ADMIN, department=self.dept_a, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=org_admin_a, organization=self.org_a, role_in_org=User.ROLE_ORG_ADMIN)
+        self.client.force_login(org_admin_a)
         roles_resp = self.client.get(reverse('core:roles_permissions'))
         self.assertEqual(roles_resp.status_code, 200)
-        self.assertContains(roles_resp, '4-Tier Multi-Tenant RBAC')
+        self.assertContains(roles_resp, '5-Tier Multi-Tenant RBAC')
         self.assertContains(roles_resp, 'LEAD_AUDITOR')
-        self.assertContains(roles_resp, 'AUDIT_ASSISTANT')
+        self.assertContains(roles_resp, 'ORG_ADMIN')
 
         users_resp = self.client.get(reverse('core:users_list'), {'role': 'LEAD_AUDITOR'})
         self.assertEqual(users_resp.status_code, 200)
         self.assertContains(users_resp, 'tl_lead')
         self.assertNotContains(users_resp, 'tl_officer')
-        self.assertContains(users_resp, 'General Compliance (TwoLayer Alpha Corp)')

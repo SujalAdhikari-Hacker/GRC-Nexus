@@ -18,6 +18,30 @@ class CoreConfig(AppConfig):
         import core.notification_signals  # noqa
         import core.audit_signals  # noqa
 
+        from django.apps import apps
+        from django.contrib.admin.sites import NotRegistered
+        from django.contrib.auth import get_user_model
+        from core.models import Organization, OrganizationMember
+
+        # Global /admin/ (Django Base for Superadmin) exposes ONLY Organization,
+        # OrganizationMember, and User (Org Admin provisioning). All tenant GRC
+        # operational tables live exclusively in each tenant's /org-admin/db/.
+        admin.autodiscover()
+        allowed_models = {get_user_model(), Organization, OrganizationMember}
+        for model in list(admin.site._registry.keys()):
+            if model not in allowed_models:
+                try:
+                    admin.site.unregister(model)
+                except NotRegistered:
+                    pass
+        # Also catch any app imported lazily
+        for model in apps.get_models():
+            if model not in allowed_models and admin.site.is_registered(model):
+                try:
+                    admin.site.unregister(model)
+                except NotRegistered:
+                    pass
+
 
 @receiver(post_migrate)
 def install_row_level_security(sender, **kwargs):

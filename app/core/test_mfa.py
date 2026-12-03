@@ -170,8 +170,24 @@ class TwoFactorAllRolesTests(TestCase):
             self.assertEqual(resp_denied.status_code, 403)
         self.assertTrue(UserMFA.objects.filter(user=self.compliance_officer, enabled=True).exists())
 
-        # Superadmin sees Remove 2FA in users_list and user_form and can remove it
+        # Org Admin sees Remove 2FA in users_list and user_form and can remove it; Superadmin is blocked
+        org_admin = User.objects.create_user(
+            username='mfa_org_admin',
+            email='mfa_oa@example.com',
+            password=self.password,
+            role=User.ROLE_ORG_ADMIN,
+            department=self.dept,
+            is_hod=True,
+        )
+        OrganizationMember.objects.create(
+            user=org_admin,
+            organization=self.org,
+            role_in_org=User.ROLE_ORG_ADMIN,
+        )
         self.client.force_login(self.superadmin)
+        self.assertEqual(self.client.post(remove_url).status_code, 403)
+
+        self.client.force_login(org_admin)
         list_resp = self.client.get(reverse('core:users_list'))
         self.assertEqual(list_resp.status_code, 200)
         self.assertContains(list_resp, f'Remove 2FA for {self.compliance_officer.username}')

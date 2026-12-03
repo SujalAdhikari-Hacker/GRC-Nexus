@@ -9,18 +9,33 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.executive_report import build_executive_report
-from core.models import Department, OrganisationProfile, ServiceRun, User
+from core.models import Department, OrganisationProfile, Organization, OrganizationMember, ServiceRun, User
 from core.reports import render_pdf_bytes
+from core.tenancy import set_current_organization
 
 
 class BoardReportPackTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.dept = Department.objects.create(name='Executive Office')
+        cls.org = Organization.objects.create(name='Board Report Org')
+        cls.dept = Department.objects.create(name='Executive Office', organization=cls.org)
         cls.superuser = User.objects.create_superuser(
             username='board_admin',
             email='board-admin@example.com',
             password='StrongPassword!123',
+        )
+        cls.org_admin = User.objects.create_user(
+            username='board_org_admin',
+            email='board-oa@example.com',
+            password='StrongPassword!123',
+            role=User.ROLE_ORG_ADMIN,
+            department=cls.dept,
+            is_hod=True,
+        )
+        OrganizationMember.objects.create(
+            user=cls.org_admin,
+            organization=cls.org,
+            role_in_org=User.ROLE_ORG_ADMIN,
         )
         cls.normal_user = User.objects.create_user(
             username='board_viewer',
@@ -28,13 +43,22 @@ class BoardReportPackTests(TestCase):
             password='StrongPassword!123',
             department=cls.dept,
         )
+        OrganizationMember.objects.create(
+            user=cls.normal_user,
+            organization=cls.org,
+            role_in_org=User.ROLE_COMPLIANCE_OFFICER,
+        )
 
     def test_render_pdf_bytes_returns_valid_pdf_without_request(self):
-        ctx = build_executive_report(self.superuser)
+        set_current_organization(self.org)
+        try:
+            ctx = build_executive_report(self.org_admin)
+        finally:
+            set_current_organization(None)
         pdf = render_pdf_bytes(
             'reports/executive_report.html',
             ctx,
-            generated_by=self.superuser,
+            generated_by=self.org_admin,
         )
         self.assertTrue(pdf.startswith(b'%PDF-'))
         self.assertGreater(len(pdf), 5000)
@@ -90,12 +114,19 @@ class BoardReportPackTests(TestCase):
         self.assertFalse(ServiceRun.objects.filter(service='send_board_report', counts__sent=1).exists())
 
     def test_settings_send_now_view_superuser_only(self):
+        profile = OrganisationProfile.get(organization=self.org)
+        profile.board_report_recipients = 'board@example.com'
+        profile.board_report_enabled = True
+        profile.save()
+
         url = reverse('core:send_board_report_now')
         self.client.force_login(self.normal_user)
-        resp_forbidden = self.client.post(url)
-        self.assertEqual(resp_forbidden.status_code, 403)
+        self.assertEqual(self.client.post(url).status_code, 403)
 
         self.client.force_login(self.superuser)
+        self.assertEqual(self.client.post(url).status_code, 403)
+
+        self.client.force_login(self.org_admin)
         resp_ok = self.client.post(url)
         self.assertRedirects(resp_ok, reverse('core:settings'))
         self.assertEqual(len(mail.outbox), 1)
@@ -107,18 +138,38 @@ class PdfReportsV330Tests(TestCase):
     @classmethod
     def setUpTestData(cls):
         today = timezone.localdate()
-        cls.dept_a = Department.objects.create(name='Security Operations')
-        cls.dept_b = Department.objects.create(name='Finance Office')
+        cls.org_a = Organization.objects.create(name='PDF Org A')
+        cls.org_b = Organization.objects.create(name='PDF Org B')
+        cls.dept_a = Department.objects.create(name='Security Operations', organization=cls.org_a)
+        cls.dept_b = Department.objects.create(name='Finance Office', organization=cls.org_b)
         cls.superuser = User.objects.create_superuser(
             username='pdf_super',
             email='pdf-super@example.com',
             password='StrongPassword!123',
+        )
+        cls.org_admin = User.objects.create_user(
+            username='pdf_org_admin',
+            email='pdf-oa@example.com',
+            password='StrongPassword!123',
+            role=User.ROLE_ORG_ADMIN,
+            department=cls.dept_a,
+            is_hod=True,
+        )
+        OrganizationMember.objects.create(
+            user=cls.org_admin,
+            organization=cls.org_a,
+            role_in_org=User.ROLE_ORG_ADMIN,
         )
         cls.user_b = User.objects.create_user(
             username='pdf_user_b',
             email='pdf-b@example.com',
             password='StrongPassword!123',
             department=cls.dept_b,
+        )
+        OrganizationMember.objects.create(
+            user=cls.user_b,
+            organization=cls.org_b,
+            role_in_org=User.ROLE_COMPLIANCE_OFFICER,
         )
 
         from assets.models import Asset
@@ -134,16 +185,18 @@ class PdfReportsV330Tests(TestCase):
             name='Core Payment Gateway',
             description='Primary production payment processing gateway host.',
             owner_dept=cls.dept_a,
+            organization=cls.org_a,
             criticality=4,
             rto_hours=48,
             rpo_hours=4,
             mtpd_hours=24,  # RTO > MTPD -> BIA gap
         )
-        cat = RiskCategory.objects.create(name='Infrastructure Risk')
+        cat = RiskCategory.objects.create(name='Infrastructure Risk', organization=cls.org_a)
         cls.risk = Risk.objects.create(
             title='Critical Edge Gateway Exposure',
             category=cat,
             owner_dept=cls.dept_a,
+            organization=cls.org_a,
             likelihood=4,
             impact=5,
             inherent_score=20,
@@ -160,6 +213,7 @@ class PdfReportsV330Tests(TestCase):
             vulnerability=vuln,
             asset=cls.asset,
             owner_dept=cls.dept_a,
+            organization=cls.org_a,
             discovered_date=today - timedelta(days=10),
             status='new',
         )
@@ -167,6 +221,7 @@ class PdfReportsV330Tests(TestCase):
             vendor_id='VEN-9001',
             name='CloudHost Alpha',
             owner_dept=cls.dept_a,
+            organization=cls.org_a,
             tier=1,
             certifications=['ISO27001'],
             contract_renewal_date=today - timedelta(days=5),
@@ -176,6 +231,7 @@ class PdfReportsV330Tests(TestCase):
             title='Significant NIS2 Edge Intrusion',
             description='Detected suspicious edge intrusion attempt.',
             owner_dept=cls.dept_a,
+            organization=cls.org_a,
             severity='critical',
             status='detected',
             nis2_significant=True,
@@ -184,6 +240,7 @@ class PdfReportsV330Tests(TestCase):
         cls.audit = Audit.objects.create(
             name='Annual ISO 27001 Audit',
             owner_dept=cls.dept_a,
+            organization=cls.org_a,
         )
         cls.audit_finding = AuditFinding.objects.create(
             title='Privilege Review Evidence Missing',
@@ -191,6 +248,7 @@ class PdfReportsV330Tests(TestCase):
             status='open',
             audit=cls.audit,
             owner_dept=cls.dept_a,
+            organization=cls.org_a,
             due_date=today - timedelta(days=2),
         )
         cls.ticket = Ticket.objects.create(
@@ -198,12 +256,14 @@ class PdfReportsV330Tests(TestCase):
             priority=4,
             status='open',
             owner_dept=cls.dept_a,
-            due_date=today - timedelta(days=1),
+            organization=cls.org_a,
+            due_date=today - timedelta(days=2),
         )
         cls.evidence = EvidenceItem.objects.create(
             title='Firewall Rule Export',
             audit=cls.audit,
             owner_dept=cls.dept_a,
+            organization=cls.org_a,
         )
         EvidenceVersion.objects.create(
             evidence=cls.evidence,
@@ -220,23 +280,31 @@ class PdfReportsV330Tests(TestCase):
         )
 
     def test_build_executive_report_includes_v330_metrics_and_scoping(self):
-        ctx_super = build_executive_report(self.superuser)
-        self.assertEqual(ctx_super['report_version'], 'v3.3.0')
-        self.assertEqual(ctx_super['nis2_significant_count'], 1)
-        self.assertEqual(ctx_super['nis2_breached_count'], 1)
-        self.assertEqual(ctx_super['expired_contract_vendors'], 1)
-        self.assertGreater(ctx_super['avg_vendor_score'], 0)
-        self.assertEqual(ctx_super['bia_gap_count'], 1)
-        self.assertEqual(ctx_super['rto_exceeds_mtpd_count'], 1)
-        self.assertEqual(ctx_super['audit_findings_overdue'], 1)
-        self.assertEqual(ctx_super['overdue_tickets'], 1)
-        self.assertEqual(ctx_super['checksummed_evidence'], 1)
-        self.assertTrue(ctx_super['chart_vendor_scores'])
-        self.assertTrue(ctx_super['chart_bia'])
-        self.assertTrue(ctx_super['service_health_rows'])
+        set_current_organization(self.org_a)
+        try:
+            ctx_admin = build_executive_report(self.org_admin)
+        finally:
+            set_current_organization(None)
+        self.assertEqual(ctx_admin['report_version'], 'v3.3.0')
+        self.assertEqual(ctx_admin['nis2_significant_count'], 1)
+        self.assertEqual(ctx_admin['nis2_breached_count'], 1)
+        self.assertEqual(ctx_admin['expired_contract_vendors'], 1)
+        self.assertGreater(ctx_admin['avg_vendor_score'], 0)
+        self.assertEqual(ctx_admin['bia_gap_count'], 1)
+        self.assertEqual(ctx_admin['rto_exceeds_mtpd_count'], 1)
+        self.assertEqual(ctx_admin['audit_findings_overdue'], 1)
+        self.assertEqual(ctx_admin['overdue_tickets'], 1)
+        self.assertEqual(ctx_admin['checksummed_evidence'], 1)
+        self.assertTrue(ctx_admin['chart_vendor_scores'])
+        self.assertTrue(ctx_admin['chart_bia'])
+        self.assertTrue(ctx_admin['service_health_rows'])
 
-        # Department-scoped non-superuser must not see Dept A records or system ServiceRuns
-        ctx_b = build_executive_report(self.user_b)
+        # Tenant B / non-admin must not see Org A records or system ServiceRuns
+        set_current_organization(self.org_b)
+        try:
+            ctx_b = build_executive_report(self.user_b)
+        finally:
+            set_current_organization(None)
         self.assertEqual(ctx_b['nis2_significant_count'], 0)
         self.assertEqual(ctx_b['total_vendors'], 0)
         self.assertEqual(ctx_b['bia_gap_count'], 0)
@@ -247,7 +315,11 @@ class PdfReportsV330Tests(TestCase):
     def test_executive_report_html_contains_v330_content_and_true_sla_ladder(self):
         from django.template.loader import render_to_string
 
-        ctx = build_executive_report(self.superuser)
+        set_current_organization(self.org_a)
+        try:
+            ctx = build_executive_report(self.org_admin)
+        finally:
+            set_current_organization(None)
         html = render_to_string('reports/executive_report.html', ctx)
 
         self.assertIn('v3.3.0', html)
@@ -263,7 +335,11 @@ class PdfReportsV330Tests(TestCase):
         self.assertNotIn('high within 30, medium within 90, and low within 180', html)
 
     def test_all_updated_pdf_endpoints_return_valid_pdfs(self):
+        # Superadmin cannot access tenant reports
         self.client.force_login(self.superuser)
+        self.assertEqual(self.client.get(reverse('core:executive_report')).status_code, 403)
+
+        self.client.force_login(self.org_admin)
 
         endpoints = [
             reverse('core:executive_report'),
@@ -291,7 +367,7 @@ class PdfReportsV330Tests(TestCase):
             'tests': [],
             'evidence_items': [self.evidence],
             'generated_at': timezone.now(),
-            'generated_by': self.superuser,
+            'generated_by': self.org_admin,
         })
         self.assertIn('img/logo.svg', html)
         self.assertIn('v3.3.0', html)

@@ -28,6 +28,10 @@ class AIAssistantTests(TestCase):
         cls.superadmin = User.objects.create_user(
             username='ai_superadmin', password=cls.password, role=User.ROLE_SUPERADMIN, is_superuser=True, is_staff=True,
         )
+        cls.org_admin = User.objects.create_user(
+            username='ai_org_admin', password=cls.password, role=User.ROLE_ORG_ADMIN, department=cls.dept_a, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.org_admin, organization=cls.org_a, role_in_org=User.ROLE_ORG_ADMIN)
         cls.lead_auditor = User.objects.create_user(
             username='ai_auditor', password=cls.password, role=User.ROLE_LEAD_AUDITOR, department=cls.dept_a,
         )
@@ -68,8 +72,16 @@ class AIAssistantTests(TestCase):
         url = reverse('ai_assistant:index')
         self.assertEqual(self.client.get(url).status_code, 302)
 
-        for acct in (self.superadmin, self.lead_auditor, self.compliance_officer):
+        # Superadmin is strictly blocked from AI Co-Pilot (only Django Base / /platform/)
+        self.client.force_login(self.superadmin)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+        for acct in (self.org_admin, self.lead_auditor, self.compliance_officer):
             self.client.force_login(acct)
+            if acct is self.lead_auditor:
+                session = self.client.session
+                session['active_organization_id'] = self.org_a.pk
+                session.save()
             with patch('ai_assistant.views.ai_health', return_value={'online': True, 'kb_ready': True, 'chunk_count': 1000}), \
                  patch('ai_assistant.views.ai_policies', return_value=[]):
                 resp = self.client.get(url)
@@ -153,12 +165,14 @@ class AIAssistantTests(TestCase):
         self.assertEqual(created_risk.organization_id, self.org_a.pk)
         self.assertEqual(created_risk.inherent_score, 20)
 
-        # Non-superadmin cannot trigger KB reload
+        # Non-Org-Admins (including Lead Auditor & Superadmin) cannot trigger KB reload
         reload_denied = self.client.post(reverse('ai_assistant:kb_reload'))
         self.assertEqual(reload_denied.status_code, 403)
-
-        # Superadmin can reload KB cleanly
         self.client.force_login(self.superadmin)
+        self.assertEqual(self.client.post(reverse('ai_assistant:kb_reload')).status_code, 403)
+
+        # Organization Admin can reload KB cleanly
+        self.client.force_login(self.org_admin)
         with patch('ai_assistant.views.ai_reload_kb', return_value={'ok': True, 'data': {'chunk_count': 1066}}):
             reload_ok = self.client.post(reverse('ai_assistant:kb_reload'))
             self.assertEqual(reload_ok.status_code, 200)

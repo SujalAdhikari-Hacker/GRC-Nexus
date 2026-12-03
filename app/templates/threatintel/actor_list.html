@@ -49,14 +49,14 @@
                 <i class="bi bi-incognito fs-2 d-block mb-2"></i>
                 <div class="fw-semibold text-body mb-1">No threat actors synced yet</div>
                 <div class="small mb-3">Populate known APT groups and intrusion sets from MITRE ATT&amp;CK to link adversary profiles to techniques and IOCs.</div>
-                {% if user.is_superuser %}
+                {% if is_org_admin %}
                 <form method="post" action="{% url 'threatintel:sync_attack' %}">
                     {% csrf_token %}
                     <input type="hidden" name="next" value="{% url 'threatintel:actor_list' %}">
                     <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-arrow-repeat"></i> Sync ATT&amp;CK &amp; Threat Actors</button>
                 </form>
                 {% else %}
-                <span class="badge bg-secondary">Ask a superadmin to run MITRE ATT&amp;CK sync</span>
+                <span class="badge bg-secondary">Ask an Organization Admin to run MITRE ATT&amp;CK sync</span>
                 {% endif %}
             </div>
         </div>

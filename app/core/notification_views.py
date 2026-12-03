@@ -145,9 +145,13 @@ class NotificationComposeView(HODOrSuperuserMixin, View):
         )
 
     def _render(self, request, form, org=None):
+        can_broadcast = bool(
+            org is not None
+            and (getattr(request.user, 'is_org_admin', False) or getattr(request.user, 'is_lead_auditor', False))
+        )
         return render(request, self.template_name, {
             'form': form,
-            'is_superuser': bool(request.user.is_superuser or (org is not None and request.user.is_lead_auditor)),
+            'is_superuser': can_broadcast,
             'own_department': request.user.department,
             # Keeps the matching picker open when a submission fails, even
             # before the page's script runs.
@@ -157,7 +161,11 @@ class NotificationComposeView(HODOrSuperuserMixin, View):
     def get(self, request):
         user = request.user
         org = self._active_org(request)
-        if not user.is_superuser and not (org is not None and user.is_lead_auditor) and not user.department_id:
+        can_broadcast = bool(
+            org is not None
+            and (getattr(user, 'is_org_admin', False) or getattr(user, 'is_lead_auditor', False))
+        )
+        if not can_broadcast and not user.department_id:
             messages.error(
                 request,
                 'Your account has no department, so there is nobody to notify. '

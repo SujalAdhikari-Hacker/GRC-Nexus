@@ -32,10 +32,11 @@ def _fmt_money(val):
 def _get_scope(user):
     """Return the department a report should be limited to, or None for org-wide.
 
-    Only superusers get an org-wide report. A user with no department gets
-    (correctly) an empty report rather than full visibility.
+    Organization Admins and Auditors get an org-wide report (further scoped to
+    their accessible Organization by ``scope_queryset``). A dept-scoped user with
+    no department gets an empty report rather than full visibility.
     """
-    if user.is_superuser:
+    if getattr(user, 'is_org_admin', False) or getattr(user, 'is_auditor', False):
         return None
     return getattr(user, 'department', None)
 
@@ -424,7 +425,7 @@ def build_executive_report(user):
         .count()
     )
 
-    if user.is_superuser:
+    if getattr(user, 'is_org_admin', False):
         from core.models import ServiceRun
 
         latest_by_service = {}

@@ -8,6 +8,9 @@ All notable changes to GRC Nexus are recorded here. The format follows
 
 ### Added
 
+- **Strict Superadmin Isolation & Exclusive Organization Admin (`ORG_ADMIN`) Privileges:**
+  - Restricted `SUPERADMIN` (`is_superuser=True`) strictly to Global Django Base (`/admin/`, exposing only `Organization`, `OrganizationMember`, and `User`) and stripped `/platform/` solely to create/manage Organizations and `ORG_ADMIN` accounts—blocked across all tenant GRC routes, modules, notifications, AI Co-Pilot, and `/org-admin/db/`.
+  - Consolidated all organization-level administrative privileges exclusively under `ORG_ADMIN` within their single assigned organization (`/org-admin/db/`, user/role/department provisioning, org-scoped forensic `/history/`, SMTP/board report configuration, announcements, and framework/CVE/ATT&CK/AI-KB triggers), enforced down to PostgreSQL RLS policies via `app.is_org_admin` on `core_auditlog` and `core_usermfa`.
 - **Organization Admin Role (`ORG_ADMIN`) & Isolated Organization Django Base (`app/core/tenant_admin.py`, `/org-admin/db/`, `/platform/org-admins/new/`):**
   - Added `ROLE_ORG_ADMIN` (5-tier RBAC) so Superadmins can provision per-organization administrators who manage their company's users, departments, roles, and Django Base (`/org-admin/db/`) without ever accessing global `/admin/` or other companies.
 - **Organization-Scoped Vendors & Categories (`vendors.Vendor`, `assets.AssetCategory`, `risks.RiskCategory`, `policies.PolicyCategory`):**

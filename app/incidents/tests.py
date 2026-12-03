@@ -130,7 +130,7 @@ class IncidentAuthTests(IncidentBase):
         self.make_incident(owner_dept=self.other)
         self.client.force_login(self.superuser)
         resp = self.client.get('/incidents/')
-        self.assertEqual(200, resp.status_code)
+        self.assertEqual(403, resp.status_code)
 
     def test_csv_export(self):
         self.make_incident()
@@ -257,7 +257,7 @@ class IncidentEscalationTests(IncidentBase):
 class IncidentDashboardTests(IncidentBase):
     def test_dashboard_renders_incident_widget(self):
         self.make_incident(severity='high')
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.hod)
         resp = self.client.get('/')
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'Open Incidents')
@@ -265,11 +265,23 @@ class IncidentDashboardTests(IncidentBase):
 
 
 class IncidentSuperadminAndClosureTests(IncidentBase):
-    def test_departmentless_superuser_can_file_incident(self):
+    def test_departmentless_superuser_blocked_while_org_admin_can_file_incident(self):
+        from core.models import Organization, OrganizationMember
+
         self.assertIsNone(self.superuser.department_id)
         self.client.force_login(self.superuser)
+        self.assertEqual(self.client.get(reverse('incidents:create')).status_code, 403)
+
+        org = Organization.objects.create(name='Incident Org')
+        org_dept = Department.objects.create(name='Inc Org Dept', organization=org)
+        org_admin = User.objects.create_user(
+            'inc_org_admin', 'incoa@example.com', 'pw',
+            role=User.ROLE_ORG_ADMIN, department=org_dept, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=org_admin, organization=org, role_in_org=User.ROLE_ORG_ADMIN)
+        self.client.force_login(org_admin)
         resp = self.client.post(reverse('incidents:create'), {
-            'title': 'Superadmin reported incident',
+            'title': 'Org Admin reported incident',
             'description': 'Suspicious outbound traffic observed.',
             'incident_type': 'unauthorized_access',
             'source': 'monitoring',
@@ -277,11 +289,11 @@ class IncidentSuperadminAndClosureTests(IncidentBase):
             'status': 'detected',
             'detected_at': '2026-11-28T09:00',
             'data_subjects_affected': 0,
-            'owner_dept': self.dept.pk,
+            'owner_dept': org_dept.pk,
         })
         self.assertRedirects(resp, reverse('incidents:list'))
-        inc = Incident.objects.get(title='Superadmin reported incident')
-        self.assertEqual(inc.owner_dept, self.dept)
+        inc = Incident.objects.get(title='Org Admin reported incident')
+        self.assertEqual(inc.owner_dept, org_dept)
 
     def test_edit_to_closed_requires_root_cause(self):
         incident = self.make_incident()

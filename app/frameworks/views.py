@@ -22,8 +22,7 @@ from core.mixins import (
     DepartmentCreateMixin,
     DepartmentPinnedMixin,
     DepartmentScopedMixin,
-    LeadAuditorOrSuperadminMixin,
-    SuperuserOnlyMixin,
+    OrgAdminOnlyMixin,
     TenantAuditorWriteMixin,
     user_can_change,
 )
@@ -153,10 +152,10 @@ class ComplianceStatusView(LoginRequiredMixin, TemplateView):
 
 
 # ============================================================
-# FRAMEWORK CREATE / UPDATE / DELETE (Lead Auditor or Superadmin)
+# FRAMEWORK CREATE / UPDATE / DELETE (Organization Admin only)
 # ============================================================
 
-class FrameworkCreateView(LeadAuditorOrSuperadminMixin, CreateView):
+class FrameworkCreateView(OrgAdminOnlyMixin, CreateView):
     model = Framework
     form_class = FrameworkForm
     template_name = 'frameworks/framework_form.html'
@@ -173,7 +172,7 @@ class FrameworkCreateView(LeadAuditorOrSuperadminMixin, CreateView):
         return reverse_lazy('frameworks:detail', kwargs={'pk': self.object.pk})
 
 
-class FrameworkUpdateView(LeadAuditorOrSuperadminMixin, UpdateView):
+class FrameworkUpdateView(OrgAdminOnlyMixin, UpdateView):
     model = Framework
     form_class = FrameworkForm
     template_name = 'frameworks/framework_form.html'
@@ -187,7 +186,7 @@ class FrameworkUpdateView(LeadAuditorOrSuperadminMixin, UpdateView):
         return reverse_lazy('frameworks:detail', kwargs={'pk': self.object.pk})
 
 
-class FrameworkDeleteView(LeadAuditorOrSuperadminMixin, DeleteView):
+class FrameworkDeleteView(OrgAdminOnlyMixin, DeleteView):
     model = Framework
     template_name = 'core/confirm_delete.html'
     success_url = reverse_lazy('frameworks:list')
@@ -199,7 +198,7 @@ class FrameworkDeleteView(LeadAuditorOrSuperadminMixin, DeleteView):
         return ctx
 
 
-class FrameworkControlCreateView(LeadAuditorOrSuperadminMixin, CreateView):
+class FrameworkControlCreateView(OrgAdminOnlyMixin, CreateView):
     model = FrameworkControl
     form_class = FrameworkControlForm
     template_name = 'frameworks/framework_control_form.html'
@@ -220,7 +219,7 @@ class FrameworkControlCreateView(LeadAuditorOrSuperadminMixin, CreateView):
         return reverse_lazy('frameworks:detail', kwargs={'pk': self.object.framework.pk})
 
 
-class FrameworkControlUpdateView(LeadAuditorOrSuperadminMixin, UpdateView):
+class FrameworkControlUpdateView(OrgAdminOnlyMixin, UpdateView):
     model = FrameworkControl
     form_class = FrameworkControlForm
     template_name = 'frameworks/framework_control_form.html'

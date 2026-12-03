@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST
 from django.views.generic import TemplateView
 
 from .audit_log import record_audit_event
-from .mixins import SuperadminOnlyMixin
+from .mixins import OrgAdminOnlyMixin
 from .settings_model import UserPreference
 from .updates import check_github_release, get_cached_release_status, normalize_version
 
@@ -28,7 +28,7 @@ def _safe_next_url(request, fallback: str) -> str:
     return fallback
 
 
-class SystemUpdatesView(SuperadminOnlyMixin, TemplateView):
+class SystemUpdatesView(OrgAdminOnlyMixin, TemplateView):
     """Show installed GRC Nexus version, GitHub Releases status, and upgrade instructions."""
 
     template_name = 'core/system_updates.html'
@@ -48,9 +48,9 @@ class SystemUpdatesView(SuperadminOnlyMixin, TemplateView):
 @login_required
 @require_POST
 def check_updates_now(request):
-    """Force an immediate GitHub Releases check (Superadmin only)."""
-    if not getattr(request.user, 'is_superadmin', False):
-        raise PermissionDenied('Only Superadmins may check for platform updates.')
+    """Force an immediate GitHub Releases check (Organization Admin only)."""
+    if not getattr(request.user, 'is_org_admin', False):
+        raise PermissionDenied('Only Organization Admins may check for platform updates.')
 
     result = check_github_release(force=True)
     status = result.get('status')
@@ -90,8 +90,8 @@ def check_updates_now(request):
 @require_POST
 def dismiss_update_prompt(request):
     """Dismiss the release banner for a specific version until a newer release ships."""
-    if not getattr(request.user, 'is_superadmin', False):
-        raise PermissionDenied('Only Superadmins may dismiss platform update prompts.')
+    if not getattr(request.user, 'is_org_admin', False):
+        raise PermissionDenied('Only Organization Admins may dismiss platform update prompts.')
 
     version = normalize_version(request.POST.get('version') or '')[:40]
     if version:

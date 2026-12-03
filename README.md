@@ -38,7 +38,7 @@
 | **Multi-Scanner Auto-Correlation** | Eliminates manual spreadsheet triage of vulnerability scan exports. | Upload `Nmap`, `OpenVAS`, `Nessus`, or `OWASP ZAP` outputs (`/vulnerabilities/import/`) to auto-sync **Assets, Findings, Derived Risks, Compliance Items, and Tickets**. |
 | **Defence-in-Depth Residual Risk Maths** | Prevents weak/untested controls from driving inherent risk scores artificially to zero. | Multiplicative reduction (`residual = inherent × Π(1 - reduction_i)`) weighted by control type and evidence-gated effectiveness testing. |
 | **Dockerized Hybrid-RAG AI Co-Pilot** | Instant regulatory & risk guidance without leaking tenant data or requiring external API keys to run. | Dedicated `ai` container (`FastAPI` `:8001`, `1043` chunks across 9 compliance/AI frameworks, cross-encoder reranker, deterministic CIA × Likelihood calculator, 1-click Risk Register staging). |
-| **Forensic Accountability & Live Updates** | Audit-ready change traceability and built-in release lifecycle visibility. | Superadmin-only field-level audit trail (`/history/`, DB + JSONL logs), SHA-256 `EvidenceVersion` digests, and GitHub Releases update detection (`/system/updates/`). |
+| **Forensic Accountability & Live Updates** | Audit-ready change traceability and built-in release lifecycle visibility. | Org-Admin-only field-level audit trail (`/history/`, DB + JSONL logs), SHA-256 `EvidenceVersion` digests, and GitHub Releases update detection (`/system/updates/`). |
 
 ---
 
@@ -115,10 +115,10 @@ GRC-Nexus/
 
 ### 1. Multi-Tenancy, RBAC & Two-Stage Audit Workflow
 - **Five-Tier Role Model:**
-  - `SUPERADMIN`: Global Platform Administration (`/platform/`), Lead Auditor and Organization Admin provisioning/suspension, system health/update management (`/system/updates/`), global Django Admin (`/admin/`), and forensic audit trail (`/history/`).
-  - `LEAD_AUDITOR`: Multi-company portfolio (`/portfolio/`), client onboarding (`/organizations/new/`), framework assignment, team member invitations (`/organizations/<pk>/members/`), and **final sign-off** across audits, evidence, findings, and policies.
+  - `SUPERADMIN`: Restricted strictly to Global Django Base (`/admin/`, registering only `Organization`, `OrganizationMember`, and `User`) and the Platform Overview (`/platform/`) solely to create/manage `Organization`s and their `ORG_ADMIN` accounts—zero access to tenant GRC data, modules, or `/org-admin/db/`.
+  - `LEAD_AUDITOR`: Multi-company portfolio (`/portfolio/`), framework assignment inside assigned client orgs, and **final sign-off** across audits, evidence, findings, and policies (zero platform/org admin privileges).
   - `AUDIT_ASSISTANT`: Scoped strictly to assigned client organizations; conducts preliminary evidence verification, comments on threads (`ReviewComment`), and submits work for Lead Auditor sign-off.
-  - `ORG_ADMIN`: Locked to a single organization; manages organization users, departments, roles, and the **isolated Organization Django Base (`/org-admin/db/`)** for org-specific **Vendors** and **Categories** (`AssetCategory`, `RiskCategory`, `PolicyCategory`), with zero access to `/admin/` or other companies.
+  - `ORG_ADMIN`: Locked to a single organization; holds **exclusive tenant admin privileges**—manages organization users (Compliance Officers, Audit Assistants, Lead Auditors), departments, roles, SMTP/board report settings, org-scoped forensic `/history/`, framework/CVE/ATT&CK/KB triggers, and the **isolated Organization Django Base (`/org-admin/db/`)** for org-specific **Vendors** and **Categories**, with zero access to `/admin/` or other companies.
   - `COMPLIANCE_OFFICER`: Locked to one organization, lands directly in the Client Compliance Portal (`/`), uploads evidence, submits policies, marks items `ready_for_review`, and remediates assigned findings.
 - **Two-Layer Workspace Gate (`WorkspaceGateMiddleware`):** Prevents cross-client contamination by forcing multi-org users through the Organization Hub before unlocking client GRC modules, with a topbar quick-switcher and `← All Organizations` exit action.
 
@@ -153,7 +153,7 @@ GRC-Nexus/
 ### 5. Dockerized Hybrid-RAG AI Co-Pilot (`/ai/`)
 - **Runs Alongside Web & DB:** Launched automatically in `docker-compose.yml` (`ai` container on port `8001` internal, persisted via `ai_data`).
 - **Pre-Indexed Framework Knowledge Base (`1043` Chunks):** Covers **ISO/IEC 27001, ISO/IEC 42001, NIST CSF 2.0, CIS Controls v8, SOC 2, CMMC 2.0, COBIT 2019, NRB Cyber Resilience Guidelines 2023, and NRB AI Guidelines**.
-- **Tenant-Safe Live Context, Persistent Chat & Offline Operation:** Persists per-user, per-organization chat history (`AIChatMessage` protected by PostgreSQL RLS), feeds unread tenant notifications and live posture into role-scoped prompts (`context_builder.py`), supports deterministic **CIA × Likelihood** scoring + **role-gated 1-click workspace actions & Risk Register staging**, restricts KB re-indexing to Superadmins, works **100% offline** via its grounded RAG synthesizer + pre-cached local ML models, and optionally upgrades generation via Ollama (`qwen2.5:7b`), `OPENAI_API_KEY`, `GROQ_API_KEY`, or `GEMINI_API_KEY`.
+- **Tenant-Safe Live Context, Persistent Chat & Offline Operation:** Persists per-user, per-organization chat history (`AIChatMessage` protected by PostgreSQL RLS), feeds unread tenant notifications and live posture into role-scoped prompts (`context_builder.py`), supports deterministic **CIA × Likelihood** scoring + **role-gated 1-click workspace actions & Risk Register staging**, restricts KB re-indexing to Organization Admins, works **100% offline** via its grounded RAG synthesizer + pre-cached local ML models, and optionally upgrades generation via Ollama (`qwen2.5:7b`), `OPENAI_API_KEY`, `GROQ_API_KEY`, or `GEMINI_API_KEY`.
 
 ### 6. Platform Operations & Reporting
 - **Executive, Audit & Monthly Board PDFs:** Watermarked WeasyPrint PDF packs (`send_board_report`, plus per-audit and register Excel/CSV/PDF exports with CSV-formula injection neutralization).
@@ -211,8 +211,8 @@ docker compose exec web python manage.py createsuperuser
 | AI Co-Pilot Workspace | <http://localhost:8000/ai/> |
 | Multi-Scanner Import | <http://localhost:8000/vulnerabilities/import/> |
 | 2FA Enrollment | <http://localhost:8000/mfa/setup/> |
-| Organization Django Base (Org Admin / Superadmin) | <http://localhost:8000/org-admin/db/> |
-| Django Admin (Superuser only) | <http://localhost:8000/admin/> |
+| Organization Django Base (Org Admin only) | <http://localhost:8000/org-admin/db/> |
+| Django Admin (Superadmin — Org & Org Admin Provisioning only) | <http://localhost:8000/admin/> |
 
 > Set `DEMO_PASSWORD` in `.env` before running `seed_demo`, or use the one-time password printed at completion. Seeded users must rotate passwords at first login.
 

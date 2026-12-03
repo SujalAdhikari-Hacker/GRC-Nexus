@@ -58,15 +58,25 @@ class IOCFilterTests(TestCase):
 class AttackSyncAndEmptyStateTests(TestCase):
     @classmethod
     def setUpTestData(cls):
+        from core.models import Department, Organization, OrganizationMember
+
+        cls.org = Organization.objects.create(name='TI Org')
+        cls.dept = Department.objects.create(name='TI Dept', organization=cls.org)
         cls.user = User.objects.create_user(
-            'ti_viewer', 'tiviewer@example.com', 'StrongPassword!123',
+            'ti_viewer', 'tiviewer@example.com', 'StrongPassword!123', department=cls.dept,
         )
+        OrganizationMember.objects.create(user=cls.user, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
+        cls.org_admin = User.objects.create_user(
+            'ti_org_admin', 'tioa@example.com', 'StrongPassword!123',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.org_admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
         cls.superuser = User.objects.create_superuser(
             'ti_admin', 'tiadmin@example.com', 'StrongPassword!123',
         )
 
     def test_empty_states_render_sync_guidance(self):
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin)
         r_matrix = self.client.get(reverse('threatintel:attack_matrix'))
         self.assertContains(r_matrix, 'Sync ATT&amp;CK Matrix')
         r_actors = self.client.get(reverse('threatintel:actor_list'))
@@ -87,12 +97,13 @@ class AttackSyncAndEmptyStateTests(TestCase):
         self.assertEqual(run.status, 'ok')
         self.assertGreaterEqual(run.counts.get('actors', 0), 10)
 
-    def test_sync_attack_view_requires_superuser(self):
+    def test_sync_attack_view_requires_org_admin(self):
         url = reverse('threatintel:sync_attack')
-        self.client.force_login(self.user)
-        self.assertEqual(self.client.post(url).status_code, 403)
+        for denied in (self.user, self.superuser):
+            self.client.force_login(denied)
+            self.assertEqual(self.client.post(url).status_code, 403)
 
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin)
         from unittest.mock import patch
         with patch('threatintel.management.commands.sync_attack_data.safe_get', side_effect=RuntimeError('offline')):
             resp = self.client.post(url)

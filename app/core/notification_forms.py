@@ -89,7 +89,10 @@ class NotificationComposeForm(forms.Form):
         self.fields['users'].queryset = (
             selectable_users(user, organization=self.organization) if user else User.objects.none()
         )
-        if user is not None and not (user.is_superuser or (self.organization is not None and getattr(user, 'is_lead_auditor', False))):
+        if user is not None and not (
+            self.organization is not None
+            and (getattr(user, 'is_org_admin', False) or getattr(user, 'is_lead_auditor', False))
+        ):
             self.fields['departments'].help_text = (
                 'You can notify your own department only.'
             )

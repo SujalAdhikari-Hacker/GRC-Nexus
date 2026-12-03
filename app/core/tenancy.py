@@ -39,7 +39,7 @@ def get_accessible_organizations(user):
         return Organization.objects.none()
 
     if getattr(user, 'is_superadmin', False):
-        return Organization.objects.all().order_by('name')
+        return Organization.objects.none()
 
     role = getattr(user, 'role', '')
     if role == user.ROLE_LEAD_AUDITOR:
@@ -86,16 +86,15 @@ def user_can_access_organization(user, org_or_id) -> bool:
     """Return True if ``user`` is explicitly authorised for ``org_or_id``."""
     if user is None or not getattr(user, 'is_authenticated', False):
         return False
+    if getattr(user, 'is_superadmin', False):
+        return False
     org_id = getattr(org_or_id, 'pk', org_or_id)
     if org_id is None:
-        return bool(getattr(user, 'is_superadmin', False))
+        return False
     try:
         org_id = int(org_id)
     except (TypeError, ValueError):
         return False
-    if getattr(user, 'is_superadmin', False):
-        from core.models import Organization
-        return Organization.objects.filter(pk=org_id).exists()
     return get_accessible_organizations(user).filter(pk=org_id).exists()
 
 
@@ -281,6 +280,9 @@ def user_visible_notifications_queryset(user, queryset=None, *, organization=Non
     if user is None or not getattr(user, 'is_authenticated', False):
         return qs.none()
 
+    if getattr(user, 'is_superadmin', False):
+        return qs.none()
+
     org = resolve_user_active_organization(user, organization=organization)
     if org is not None:
         if not user_can_access_organization(user, org):
@@ -288,12 +290,19 @@ def user_visible_notifications_queryset(user, queryset=None, *, organization=Non
         org_cond = Q(organization=org) | (
             Q(organization__isnull=True) & Q(owner_dept__organization=org)
         )
-        if getattr(user, 'is_superadmin', False):
-            return qs.filter(org_cond)
-        return qs.filter(org_cond & (Q(recipient__isnull=True) | Q(recipient=user)))
-
-    if getattr(user, 'is_superadmin', False):
-        return qs
+        broadcast_cond = Q(recipient__isnull=True)
+        has_org_oversight = (
+            getattr(user, 'is_org_admin', False)
+            or getattr(user, 'is_auditor', False)
+            or bool(getattr(getattr(user, 'department', None), 'has_org_read_oversight', False))
+        )
+        if not has_org_oversight:
+            dept_id = getattr(user, 'department_id', None)
+            ann_guard = Q(owner_dept__isnull=True)
+            if dept_id:
+                ann_guard |= Q(owner_dept_id=dept_id)
+            broadcast_cond &= (~Q(kind='announcement') | ann_guard)
+        return qs.filter(org_cond & (broadcast_cond | Q(recipient=user)))
 
     if getattr(user, 'is_auditor', False):
         acc_ids = list(get_accessible_organizations(user).values_list('pk', flat=True))

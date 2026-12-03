@@ -67,12 +67,13 @@ class AttestFlowTests(AttestationBase):
         self.client.force_login(self.foreigner)
         self.client.post(f'/policies/{policy.pk}/attest/')
         self.assertEqual(PolicyAttestation.objects.count(), 1)
-    def test_superuser_may_attest_any_policy(self):
+    def test_superuser_cannot_access_tenant_policies(self):
         policy = self.make_policy()
         policy.applies_to_departments.add(self.dept)
         self.client.force_login(self.superuser)
-        self.client.post(f'/policies/{policy.pk}/attest/')
-        self.assertEqual(PolicyAttestation.objects.count(), 1)
+        resp = self.client.post(f'/policies/{policy.pk}/attest/')
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(PolicyAttestation.objects.count(), 0)
 
     def test_draft_policy_cannot_be_attested(self):
         policy = self.make_policy(status='draft')
@@ -90,11 +91,11 @@ class AttestFlowTests(AttestationBase):
 
     def test_new_version_requires_fresh_attestation(self):
         policy = self.make_policy()
+        policy.applies_to_departments.add(self.dept)
         self.client.force_login(self.user)
         self.client.post(f'/policies/{policy.pk}/attest/')
         policy.version = '2.0'
         policy.save()
-        self.client.force_login(self.superuser)
         resp = self.client.get(f'/policies/{policy.pk}/')
         self.assertContains(resp, 'I have read and accept this policy')
 

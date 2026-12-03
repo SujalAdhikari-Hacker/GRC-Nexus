@@ -91,8 +91,8 @@ def describe():
 
 
 def describe_for_user(user):
-    """Return delivery mode summary without exposing internal SMTP host/port to non-superusers."""
-    if getattr(user, 'is_superuser', False):
+    """Return delivery mode summary without exposing internal SMTP host/port to non-org-admins."""
+    if getattr(user, 'is_org_admin', False):
         return describe()
     cfg = get_email_settings()
     if cfg and cfg.is_enabled and cfg.host:

@@ -282,9 +282,9 @@ class ThreatActorDetailView(LoginRequiredMixin, DetailView):
 @login_required
 @require_POST
 def sync_attack_view(request):
-    """Superuser-only trigger to populate/refresh MITRE ATT&CK & Threat Actors."""
-    if not request.user.is_superuser:
-        raise PermissionDenied('Only superadmins can sync MITRE ATT&CK data.')
+    """Organization-Admin-only trigger to populate/refresh MITRE ATT&CK & Threat Actors."""
+    if not getattr(request.user, 'is_org_admin', False):
+        raise PermissionDenied('Only Organization Admins can sync MITRE ATT&CK data.')
 
     call_command('sync_attack_data', fallback_baseline=True)
     messages.success(

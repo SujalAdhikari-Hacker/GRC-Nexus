@@ -8,48 +8,56 @@ from django.urls import reverse
 
 from assets.models import Asset, AssetCategory
 from core.audit_log import AuditLog
-from core.models import Department, User
+from core.models import Department, Organization, OrganizationMember, User
 
 
 class ChangeLogTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.dept = Department.objects.create(name='CL Dept')
-        cls.other = Department.objects.create(name='CL Other')
+        cls.org = Organization.objects.create(name='CL Org A')
+        cls.other_org = Organization.objects.create(name='CL Org B')
+        cls.dept = Department.objects.create(name='CL Dept', organization=cls.org)
+        cls.other = Department.objects.create(name='CL Other', organization=cls.other_org)
         cls.audit_dept = Department.objects.create(
-            name='CL Audit Dept', has_org_read_oversight=True,
+            name='CL Audit Dept', organization=cls.org, has_org_read_oversight=True,
         )
         cls.plain = User.objects.create_user(
             'clplain', 'clp@example.com', 'OldPass!123', department=cls.dept,
         )
+        OrganizationMember.objects.create(user=cls.plain, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
         cls.hod = User.objects.create_user(
             'clhod', 'clh@example.com', 'OldPass!123', department=cls.dept, is_hod=True,
         )
+        OrganizationMember.objects.create(user=cls.hod, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
         cls.audit_hod = User.objects.create_user(
             'claud', 'cla@example.com', 'OldPass!123', department=cls.audit_dept, is_hod=True,
         )
+        OrganizationMember.objects.create(user=cls.audit_hod, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
+        cls.org_admin = User.objects.create_user(
+            'clorgadmin', 'cloa@example.com', 'AdminPass!123',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.org_admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
         cls.superuser = User.objects.create_superuser(
             'clsu', 'cls@example.com', 'SuperPass!123',
         )
         cls.category, _ = AssetCategory.objects.get_or_create(name='Server')
 
-    def test_only_superuser_can_access_audit_logs_and_exports(self):
+    def test_only_org_admin_can_access_audit_logs_and_exports(self):
         # Anonymous redirects to login
         self.assertEqual(self.client.get('/history/').status_code, 302)
         self.assertEqual(self.client.get('/history/export/?format=csv').status_code, 302)
 
-        # Standard staff, single-dept HOD, and org-read Audit HOD are all forbidden
-        for u in (self.plain, self.hod, self.audit_hod):
+        # Standard staff, single-dept HOD, org-read Audit HOD, and Superadmin are all forbidden
+        for u in (self.plain, self.hod, self.audit_hod, self.superuser):
             self.client.force_login(u)
             self.assertEqual(self.client.get('/history/').status_code, 403, u.username)
             self.assertEqual(
                 self.client.get('/history/export/?format=csv').status_code, 403, u.username,
             )
-            dash = self.client.get(reverse('core:dashboard'))
-            self.assertNotContains(dash, 'Audit Logs')
 
-        # Superadmin sees Audit Logs & nav link
-        self.client.force_login(self.superuser)
+        # Organization Admin sees org-scoped Audit Logs & nav link
+        self.client.force_login(self.org_admin)
         resp = self.client.get('/history/')
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'Forensic Audit Logs')
@@ -148,8 +156,8 @@ class ChangeLogTests(TestCase):
                 for r in jsonl_records
             ))
 
-            # Superadmin can filter & view field diffs in UI and download CSV/.log/.jsonl
-            self.client.force_login(self.superuser)
+            # Org Admin can filter & view org field diffs in UI and download CSV/.log/.jsonl
+            self.client.force_login(self.org_admin)
             ui = self.client.get('/history/', {
                 'actor': 'clhod', 'model': 'assets.asset', 'action': 'updated',
             })
@@ -170,7 +178,7 @@ class ChangeLogTests(TestCase):
             failed = AuditLog.objects.filter(action='login_failed', actor_username='clplain').first()
             self.assertIsNotNone(failed)
 
-            self.client.force_login(self.superuser)
+            self.client.force_login(self.org_admin)
             # Reset plain user's password in-app — secret must NEVER appear in AuditLog or files
             secret_pw = 'UltraS3cret!Pass987'
             self.client.post(
@@ -190,16 +198,20 @@ class ChangeLogTests(TestCase):
     def test_search_and_delete_capture(self):
         with tempfile.TemporaryDirectory() as tmpdir, override_settings(AUDIT_LOG_DIR=tmpdir):
             asset = Asset.objects.create(
-                name='Zebra-searchable', owner_dept=self.dept, category=self.category,
+                name='Zebra-searchable', owner_dept=self.dept, organization=self.org, category=self.category,
+            )
+            Asset.objects.create(
+                name='OtherOrg-hidden', owner_dept=self.other, organization=self.other_org, category=self.category,
             )
             pk = asset.pk
             asset.delete()
             self.assertTrue(AuditLog.objects.filter(action='deleted', object_id=str(pk)).exists())
 
-            self.client.force_login(self.superuser)
+            self.client.force_login(self.org_admin)
             resp = self.client.get('/history/', {'q': 'Zebra'})
             self.assertEqual(resp.status_code, 200)
             self.assertContains(resp, 'Zebra-searchable')
+            self.assertNotContains(self.client.get('/history/'), 'OtherOrg-hidden')
             empty = self.client.get('/history/', {'q': 'no-such-record-name-123'})
             self.assertFalse(empty.context['entries'])
             self.assertContains(empty, 'No audit events match')

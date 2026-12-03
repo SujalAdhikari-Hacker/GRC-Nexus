@@ -51,12 +51,10 @@ def _tenant_org_for_request(request):
     user = getattr(request, 'user', None)
     if user is None or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
         return None
-    org = resolve_user_active_organization(user, organization=getattr(request, 'organization', None))
-    if org is None:
+    if getattr(user, 'is_superadmin', False) or not getattr(user, 'is_org_admin', False):
         return None
-    if getattr(user, 'is_superadmin', False):
-        return org
-    if getattr(user, 'is_org_admin', False) and user_can_access_organization(user, org):
+    org = resolve_user_active_organization(user, organization=getattr(request, 'organization', None))
+    if org is not None and user_can_access_organization(user, org):
         return org
     return None
 
@@ -112,13 +110,8 @@ class _TenantModelAdminMixin:
         if isinstance(obj, User):
             if obj.pk not in organization_user_ids(org):
                 return False
-            if not getattr(request.user, 'is_superadmin', False):
-                if obj.is_superuser or obj.role in (
-                    User.ROLE_SUPERADMIN,
-                    User.ROLE_LEAD_AUDITOR,
-                    User.ROLE_AUDIT_ASSISTANT,
-                ):
-                    return False
+            if obj.is_superuser or obj.role == User.ROLE_SUPERADMIN:
+                return False
             return True
         if self.is_category_model:
             if obj.organization_id == org.pk:
@@ -166,11 +159,7 @@ class _TenantModelAdminMixin:
             return qs.none()
         if self.model is User:
             uqs = organization_users_queryset(org, qs)
-            if not getattr(request.user, 'is_superadmin', False):
-                uqs = uqs.filter(is_superuser=False).exclude(
-                    role__in=(User.ROLE_SUPERADMIN, User.ROLE_LEAD_AUDITOR, User.ROLE_AUDIT_ASSISTANT)
-                )
-            return uqs
+            return uqs.filter(is_superuser=False).exclude(role=User.ROLE_SUPERADMIN)
         if self.is_category_model:
             return qs.filter(Q(organization=org) | Q(organization__isnull=True))
         if self.parent_org_path:
@@ -196,7 +185,7 @@ class _TenantModelAdminMixin:
                 if db_field.name in ('approved_by', 'approver'):
                     uqs = uqs.filter(
                         Q(is_hod=True)
-                        | Q(role__in=(User.ROLE_ORG_ADMIN, User.ROLE_LEAD_AUDITOR, User.ROLE_SUPERADMIN))
+                        | Q(role__in=(User.ROLE_ORG_ADMIN, User.ROLE_LEAD_AUDITOR))
                     )
                 kwargs['queryset'] = uqs.order_by('username')
             elif rel in (AssetCategory, RiskCategory, PolicyCategory):
@@ -256,15 +245,16 @@ class TenantUserAdmin(_TenantModelAdminMixin, admin.ModelAdmin):
         form_cls = super().get_form(request, obj, **kwargs)
 
         org = self._org(request)
-        is_super = getattr(request.user, 'is_superadmin', False)
 
         class _ScopedTenantUserForm(form_cls):
             def __init__(self, *fargs, **fkwargs):
                 super().__init__(*fargs, **fkwargs)
-                if 'role' in self.fields and not is_super:
+                if 'role' in self.fields:
                     self.fields['role'].choices = [
                         (User.ROLE_COMPLIANCE_OFFICER, 'Compliance Officer'),
                         (User.ROLE_ORG_ADMIN, 'Organization Admin'),
+                        (User.ROLE_LEAD_AUDITOR, 'Lead Auditor'),
+                        (User.ROLE_AUDIT_ASSISTANT, 'Audit Assistant'),
                     ]
                 if org is not None and 'department' in self.fields:
                     self.fields['department'].queryset = organization_departments_queryset(org)
@@ -277,11 +267,18 @@ class TenantUserAdmin(_TenantModelAdminMixin, admin.ModelAdmin):
         org = self._org(request)
         if org is not None and not obj.department_id:
             obj.department = org.get_default_department()
-        if not getattr(request.user, 'is_superadmin', False):
-            if obj.role not in (User.ROLE_COMPLIANCE_OFFICER, User.ROLE_ORG_ADMIN):
-                obj.role = User.ROLE_COMPLIANCE_OFFICER
-            obj.is_superuser = False
-            obj.is_staff = False
+        allowed_roles = (
+            User.ROLE_COMPLIANCE_OFFICER,
+            User.ROLE_ORG_ADMIN,
+            User.ROLE_LEAD_AUDITOR,
+            User.ROLE_AUDIT_ASSISTANT,
+        )
+        if obj.role not in allowed_roles:
+            obj.role = User.ROLE_COMPLIANCE_OFFICER
+        if obj.role in (User.ROLE_ORG_ADMIN, User.ROLE_LEAD_AUDITOR):
+            obj.is_hod = True
+        obj.is_superuser = False
+        obj.is_staff = False
         obj.save()
         if org is not None:
             sync_user_organization_membership(obj, org=org, invited_by=request.user)

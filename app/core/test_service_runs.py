@@ -93,7 +93,15 @@ class ServiceRunRecordTests(TestCase):
 class ServiceRunPageTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.dept = Department.objects.create(name='Ops Dept')
+        from core.models import Organization, OrganizationMember
+
+        cls.org = Organization.objects.create(name='Ops Org')
+        cls.dept = Department.objects.create(name='Ops Dept', organization=cls.org)
+        cls.org_admin = User.objects.create_user(
+            'runs_org_admin', 'runsoa@example.com', 'pw',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.org_admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
         cls.superuser = User.objects.create_superuser(
             'runs_admin', 'runs@example.com', 'pw',
         )
@@ -104,19 +112,20 @@ class ServiceRunPageTests(TestCase):
             service='sweep_nis2_deadlines', status='ok', counts={'scanned': 4},
         )
 
-    def test_a_superuser_sees_the_runs_and_their_counts(self):
-        self.client.force_login(self.superuser)
+    def test_an_org_admin_sees_the_runs_and_their_counts(self):
+        self.client.force_login(self.org_admin)
         response = self.client.get(reverse('core:service_runs'))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'sweep_nis2_deadlines')
         self.assertContains(response, 'scanned=4')
 
-    def test_a_hod_is_refused(self):
-        self.client.force_login(self.hod)
-        self.assertEqual(
-            self.client.get(reverse('core:service_runs')).status_code, 403
-        )
+    def test_non_org_admins_are_refused(self):
+        for actor in (self.hod, self.superuser):
+            self.client.force_login(actor)
+            self.assertEqual(
+                self.client.get(reverse('core:service_runs')).status_code, 403
+            )
 
     def test_signing_in_is_required(self):
         response = self.client.get(reverse('core:service_runs'))
@@ -125,7 +134,7 @@ class ServiceRunPageTests(TestCase):
 
     def test_the_status_filter_hides_other_runs(self):
         ServiceRun.objects.create(service='send_email_digest', status='failed')
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin)
 
         response = self.client.get(reverse('core:service_runs'), {'status': 'failed'})
 

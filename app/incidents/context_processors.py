@@ -12,13 +12,14 @@ def incident_counters(request):
     if user is None or not user.is_authenticated:
         return {}
 
+    from core.mixins import scope_queryset
     from .models import Incident
 
-    base = Incident.objects.all()
-    if not user.is_superuser:
-        if not user.department_id:
-            return {'open_incidents_count': 0, 'open_incidents_critical': False}
-        base = base.filter(owner_dept=user.department)
+    base = scope_queryset(
+        Incident.objects.all(),
+        user,
+        organization=getattr(request, 'organization', None),
+    )
 
     open_count = base.exclude(status='closed').count()
     critical_open = base.exclude(status='closed').filter(

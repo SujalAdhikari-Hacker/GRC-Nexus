@@ -195,10 +195,13 @@ def _expression(table, columns):
     user = "nullif(current_setting('app.user_id', true), '')::bigint"
     org = "nullif(current_setting('app.organization_id', true), '')::bigint"
 
-    # TOTP secrets, backup codes, and private AI chat transcripts are strictly
-    # per-user data and must never be visible to another account in SQL.
-    if table in ('core_usermfa', 'ai_assistant_aichatmessage') and 'user_id' in columns:
+    # Private AI chat transcripts are strictly per-user. TOTP MFA rows are visible
+    # to their owner, system bypass, or an active ORG_ADMIN within their own org
+    # (for non-superadmin org members only) to inspect status & reset lost 2FA.
+    if table == 'ai_assistant_aichatmessage' and 'user_id' in columns:
         return f'{bypass} OR user_id = {user}'
+    if table == 'core_usermfa' and 'user_id' in columns:
+        return f'{bypass} OR user_id = {user} OR grc_org_admin_can_read_mfa(user_id)'
 
     if table in _SHARED_DEFAULT_CATEGORY_TABLES and 'organization_id' in columns:
         return f'{bypass} OR organization_id IS NULL OR grc_can_access_org(organization_id)'
@@ -301,6 +304,27 @@ def build_statements(connection=None):
         """
     )
 
+    statements.append(
+        """
+        CREATE OR REPLACE FUNCTION grc_org_admin_can_read_mfa(p_user_id bigint)
+        RETURNS boolean
+        LANGUAGE sql
+        STABLE
+        AS $$
+            SELECT current_setting('app.is_org_admin', true) = 'on'
+               AND nullif(current_setting('app.organization_id', true), '') IS NOT NULL
+               AND EXISTS (
+                   SELECT 1
+                   FROM organization_members om
+                   JOIN core_user u ON u.id = p_user_id
+                   WHERE om.user_id = p_user_id
+                     AND om.organization_id = nullif(current_setting('app.organization_id', true), '')::bigint
+                     AND u.is_superuser = false
+               );
+        $$
+        """
+    )
+
     for table in sorted(tables):
         if table in EXCLUDED_TABLES:
             if table != 'core_auditlog':
@@ -350,7 +374,12 @@ def build_statements(connection=None):
             'CREATE POLICY grc_auditlog_insert ON "core_auditlog" FOR INSERT WITH CHECK (true)',
             (
                 'CREATE POLICY grc_auditlog_super_read ON "core_auditlog" FOR SELECT '
-                "USING (current_setting('app.bypass_rls', true) = 'on')"
+                "USING ("
+                "current_setting('app.bypass_rls', true) = 'on' "
+                "OR (current_setting('app.is_org_admin', true) = 'on' "
+                "AND organization_id IS NOT NULL "
+                "AND grc_can_access_org(organization_id))"
+                ")"
             ),
             (
                 'CREATE POLICY grc_auditlog_super_update ON "core_auditlog" FOR UPDATE '
@@ -409,3 +438,4 @@ def remove_rls(apps=None, schema_editor=None, connection=None):
             cursor.execute('ALTER TABLE "core_auditlog" DISABLE ROW LEVEL SECURITY')
         cursor.execute('DROP FUNCTION IF EXISTS grc_can_access(text, bigint)')
         cursor.execute('DROP FUNCTION IF EXISTS grc_can_access_org(bigint)')
+        cursor.execute('DROP FUNCTION IF EXISTS grc_org_admin_can_read_mfa(bigint)')

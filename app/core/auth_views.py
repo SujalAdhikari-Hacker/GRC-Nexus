@@ -77,13 +77,11 @@ def _require_org_or_superadmin(request):
     from .tenancy import resolve_user_active_organization
 
     user = request.user
-    if getattr(user, 'is_superadmin', False):
-        return getattr(request, 'organization', None)
     if getattr(user, 'is_org_admin', False):
         org = resolve_user_active_organization(user, organization=getattr(request, 'organization', None))
         if org is not None:
             return org
-    raise PermissionDenied('Only Superadmins or Organization Admins can perform this action.')
+    raise PermissionDenied('Only Organization Admins can perform this action.')
 
 
 def _scoped_target_users(request, active_org=None):
@@ -94,11 +92,9 @@ def _scoped_target_users(request, active_org=None):
     qs = real_users()
     if org is not None:
         qs = organization_users_queryset(org, qs)
-    if not getattr(request.user, 'is_superadmin', False):
-        qs = qs.filter(is_superuser=False).exclude(
-            role__in=(User.ROLE_SUPERADMIN, User.ROLE_LEAD_AUDITOR, User.ROLE_AUDIT_ASSISTANT)
-        )
-    return qs
+    else:
+        return qs.none()
+    return qs.filter(is_superuser=False).exclude(role=User.ROLE_SUPERADMIN)
 
 
 @login_required

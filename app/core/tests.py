@@ -284,9 +284,9 @@ class ScopingTests(TestCase):
         cls.asset_a = Asset.objects.create(asset_id='QA-AST-A', name='A asset', owner_dept=cls.dept_a)
         cls.asset_b = Asset.objects.create(asset_id='QA-AST-B', name='B asset', owner_dept=cls.dept_b)
 
-    def test_superuser_sees_everything(self):
-        self.assertEqual(scope_queryset(Control.objects.all(), self.superuser).count(), 3)
-        self.assertEqual(scope_queryset(Asset.objects.all(), self.superuser).count(), 2)
+    def test_superadmin_has_no_tenant_grc_access(self):
+        self.assertEqual(scope_queryset(Control.objects.all(), self.superuser).count(), 0)
+        self.assertEqual(scope_queryset(Asset.objects.all(), self.superuser).count(), 0)
 
     def test_department_user_sees_own_and_shared_only(self):
         seen = set(scope_queryset(Control.objects.all(), self.user_b).values_list('code', flat=True))
@@ -304,7 +304,7 @@ class ScopingTests(TestCase):
         self.assertEqual(scope_queryset(Control.objects.all(), AnonymousUser()).count(), 0)
 
     def test_object_level_check_matches_queryset_scoping(self):
-        self.assertTrue(user_can_access(self.superuser, self.control_a))
+        self.assertFalse(user_can_access(self.superuser, self.control_a))
         self.assertTrue(user_can_access(self.user_a, self.control_a))
         self.assertFalse(user_can_access(self.user_b, self.control_a))
         self.assertTrue(user_can_access(self.user_b, self.control_shared))
@@ -333,25 +333,33 @@ class AnonymousAccessTests(TestCase):
 
 
 class SuperuserOnlyTests(TestCase):
-    """Framework configuration screens are platform-config only."""
+    """Framework configuration screens are Organization Admin only."""
 
     @classmethod
     def setUpTestData(cls):
-        cls.dept = Department.objects.create(name='Ops Dept')
+        from core.models import Organization, OrganizationMember
+
+        cls.org = Organization.objects.create(name='FW Config Org')
+        cls.dept = Department.objects.create(name='Ops Dept', organization=cls.org)
         cls.plain = User.objects.create_user('plain', 'p@example.com', 'pw', department=cls.dept)
         cls.hod = User.objects.create_user(
             'hod', 'h@example.com', 'pw', department=cls.dept, is_hod=True,
         )
+        cls.org_admin = User.objects.create_user(
+            'fw_org_admin', 'fwoa@example.com', 'pw',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.org_admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
         cls.superuser = User.objects.create_superuser('su2', 'su2@example.com', 'pw')
 
-    def test_requirement_form_blocked_for_normal_users(self):
-        for user in (self.plain, self.hod):
+    def test_requirement_form_blocked_for_non_org_admins(self):
+        for user in (self.plain, self.hod, self.superuser):
             self.client.force_login(user)
             with self.subTest(user=user.username):
                 self.assertEqual(self.client.get('/frameworks/controls/new/').status_code, 403)
 
-    def test_requirement_form_allowed_for_superuser(self):
-        self.client.force_login(self.superuser)
+    def test_requirement_form_allowed_for_org_admin(self):
+        self.client.force_login(self.org_admin)
         self.assertEqual(self.client.get('/frameworks/controls/new/').status_code, 200)
 
     def test_logout_requires_post(self):
@@ -514,12 +522,15 @@ class SecureMediaTests(TestCase):
 
 class PaginationRenderingTests(TestCase):
     def test_risk_list_renders_pagination_controls(self):
+        from core.models import Organization, OrganizationMember
         from risks.models import Risk, RiskCategory
-        dept = Department.objects.create(name='Pag Dept')
+        org = Organization.objects.create(name='Pag Org')
+        dept = Department.objects.create(name='Pag Dept', organization=org)
         category = RiskCategory.objects.create(name='Pag')
-        user = User.objects.create_superuser('pag', 'pag@e.com', 'pw')
+        user = User.objects.create_user('pag', 'pag@e.com', 'pw', department=dept, role=User.ROLE_ORG_ADMIN)
+        OrganizationMember.objects.create(user=user, organization=org, role_in_org=User.ROLE_ORG_ADMIN)
         for i in range(25):
-            Risk.objects.create(title=f'R{i}', category=category, owner_dept=dept)
+            Risk.objects.create(title=f'R{i}', category=category, owner_dept=dept, organization=org)
         self.client.force_login(user)
         response = self.client.get('/risks/')
         self.assertEqual(response.status_code, 200)
@@ -528,20 +539,23 @@ class PaginationRenderingTests(TestCase):
 
 class GlobalSearchCoverageTests(TestCase):
     def test_search_returns_findings(self):
+        from core.models import Organization, OrganizationMember
         from vulnerabilities.models import Finding, Vulnerability
-        dept = Department.objects.create(name='Search Dept')
+        org = Organization.objects.create(name='Search Org')
+        dept = Department.objects.create(name='Search Dept', organization=org)
         asset = Asset.objects.create(
-            asset_id='QA-S1', name='searchable asset zz', owner_dept=dept,
+            asset_id='QA-S1', name='searchable asset zz', owner_dept=dept, organization=org,
         )
         vuln = Vulnerability.objects.create(
             cve_id='CVE-2099-9999', title='searchable cve zz',
             cvss_score='5.0', cvss_severity='medium',
         )
         Finding.objects.create(
-            vulnerability=vuln, asset=asset, owner_dept=dept,
+            vulnerability=vuln, asset=asset, owner_dept=dept, organization=org,
             discovered_date=_dt.date.today(),
         )
-        user = User.objects.create_superuser('srch', 'srch@e.com', 'pw')
+        user = User.objects.create_user('srch', 'srch@e.com', 'pw', department=dept, role=User.ROLE_ORG_ADMIN)
+        OrganizationMember.objects.create(user=user, organization=org, role_in_org=User.ROLE_ORG_ADMIN)
         self.client.force_login(user)
         response = self.client.get('/search/?q=searchable')
         self.assertEqual(response.status_code, 200)
@@ -668,12 +682,15 @@ class SavedViewTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
+        from core.models import Organization, OrganizationMember
         from risks.models import Risk, RiskCategory
 
-        cls.dept = Department.objects.create(name='SavedView Dept')
+        cls.org = Organization.objects.create(name='SavedView Org')
+        cls.dept = Department.objects.create(name='SavedView Dept', organization=cls.org)
         cls.category = RiskCategory.objects.create(name='SavedView Cat')
-        cls.user = User.objects.create_superuser('sv_user', 'sv@e.com', 'pw')
-        Risk.objects.create(title='SV risk', category=cls.category, owner_dept=cls.dept)
+        cls.user = User.objects.create_user('sv_user', 'sv@e.com', 'pw', department=cls.dept, role=User.ROLE_ORG_ADMIN)
+        OrganizationMember.objects.create(user=cls.user, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
+        Risk.objects.create(title='SV risk', category=cls.category, owner_dept=cls.dept, organization=cls.org)
 
     def test_save_and_apply_view(self):
         from core.models import SavedView
@@ -740,21 +757,44 @@ class BulkActionTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.dept_a = Department.objects.create(name='Bulk Dept A')
-        cls.dept_b = Department.objects.create(name='Bulk Dept B')
+        from core.models import Organization, OrganizationMember
+
+        cls.org_a = Organization.objects.create(name='Bulk Org A')
+        cls.org_b = Organization.objects.create(name='Bulk Org B')
+        cls.dept_a = Department.objects.create(name='Bulk Dept A', organization=cls.org_a)
+        cls.dept_b = Department.objects.create(name='Bulk Dept B', organization=cls.org_b)
         cls.superuser = User.objects.create_superuser('bulk_su', 'bs@e.com', 'pw')
+        cls.org_admin_a = User.objects.create_user(
+            'bulk_oa_a', 'boaa@e.com', 'pw',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept_a, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.org_admin_a, organization=cls.org_a, role_in_org=User.ROLE_ORG_ADMIN)
         cls.hod_a = User.objects.create_user(
             'bulk_hod_a', 'bha@e.com', 'pw', department=cls.dept_a, is_hod=True,
         )
+        OrganizationMember.objects.create(user=cls.hod_a, organization=cls.org_a, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
+        cls.assistant_a = User.objects.create_user(
+            'bulk_asst_a', 'baa@e.com', 'pw',
+            role=User.ROLE_AUDIT_ASSISTANT, department=cls.dept_a,
+        )
+        OrganizationMember.objects.create(user=cls.assistant_a, organization=cls.org_a, role_in_org=User.ROLE_AUDIT_ASSISTANT)
+        cls.asset_a = Asset.objects.create(
+            asset_id='BULK-ORG-A1', name='Bulk asset A',
+            owner_dept=cls.dept_a, organization=cls.org_a,
+        )
+        cls.asset_b = Asset.objects.create(
+            asset_id='BULK-ORG-B1', name='Bulk asset B',
+            owner_dept=cls.dept_b, organization=cls.org_b,
+        )
         cls.finding_a = AuditFinding.objects.create(
-            title='Bulk finding A', owner_dept=cls.dept_a, severity='low',
+            title='Bulk finding A', owner_dept=cls.dept_a, organization=cls.org_a, severity='low',
         )
         cls.finding_b = AuditFinding.objects.create(
-            title='Bulk finding B', owner_dept=cls.dept_b, severity='low',
+            title='Bulk finding B', owner_dept=cls.dept_b, organization=cls.org_b, severity='low',
         )
 
     def test_bulk_set_severity(self):
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin_a)
         response = self.client.post('/audits/findings/', {
             'bulk_action': 'set_severity',
             'bulk_value': 'high',
@@ -762,10 +802,12 @@ class BulkActionTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.finding_a.refresh_from_db()
+        self.finding_b.refresh_from_db()
         self.assertEqual(self.finding_a.severity, 'high')
+        self.assertEqual(self.finding_b.severity, 'low')
 
     def test_bulk_cannot_close_finding(self):
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin_a)
         self.client.post('/audits/findings/', {
             'bulk_action': 'set_status',
             'bulk_value': 'closed',   # not an offered choice
@@ -775,7 +817,30 @@ class BulkActionTests(TestCase):
         self.assertEqual(self.finding_a.status, 'open')
 
     def test_bulk_action_is_department_scoped(self):
+        # Compliance Officer HOD can bulk-edit their own org's Assets (not Org B),
+        # and cannot bulk-mutate read-only AuditFindings.
         self.client.force_login(self.hod_a)
+        self.client.post('/assets/', {
+            'bulk_action': 'set_classification',
+            'bulk_value': 'confidential',
+            'selected': [self.asset_a.pk, self.asset_b.pk],
+        })
+        self.asset_a.refresh_from_db()
+        self.asset_b.refresh_from_db()
+        self.assertEqual(self.asset_a.classification, 'confidential')
+        self.assertNotEqual(self.asset_b.classification, 'confidential')
+
+        self.client.post('/audits/findings/', {
+            'bulk_action': 'set_severity',
+            'bulk_value': 'critical',
+            'selected': [self.finding_a.pk, self.finding_b.pk],
+        })
+        self.finding_a.refresh_from_db()
+        self.assertEqual(self.finding_a.severity, 'low')
+
+        # Audit Assistant in Org A can bulk-update Org A findings without touching Org B
+        self.client.force_login(self.assistant_a)
+        self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk})
         self.client.post('/audits/findings/', {
             'bulk_action': 'set_severity',
             'bulk_value': 'critical',
@@ -788,9 +853,9 @@ class BulkActionTests(TestCase):
 
     def test_asset_bulk_classification(self):
         asset = Asset.objects.create(
-            asset_id='BULK-A1', name='Bulk asset', owner_dept=self.dept_a,
+            asset_id='BULK-A1', name='Bulk asset', owner_dept=self.dept_a, organization=self.org_a,
         )
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin_a)
         self.client.post('/assets/', {
             'bulk_action': 'set_classification',
             'bulk_value': 'restricted',
@@ -800,7 +865,7 @@ class BulkActionTests(TestCase):
         self.assertEqual(asset.classification, 'restricted')
 
     def test_bulk_toolbar_renders(self):
-        self.client.force_login(self.superuser)
+        self.client.force_login(self.org_admin_a)
         response = self.client.get('/audits/findings/')
         self.assertContains(response, 'bulkForm')
 
@@ -2459,7 +2524,10 @@ class AnonymousUserExclusionTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.dept = Department.objects.create(name='Real Users Dept')
+        from core.models import Organization, OrganizationMember
+
+        cls.org = Organization.objects.create(name='Anon Check Org')
+        cls.dept = Department.objects.create(name='Real Users Dept', organization=cls.org)
         cls.anon, _ = User.objects.get_or_create(
             username='AnonymousUser',
             defaults={'is_active': True},
@@ -2467,9 +2535,11 @@ class AnonymousUserExclusionTests(TestCase):
         # Attach AnonymousUser to the dept too, to verify DepartmentListView user_count excludes it.
         User.objects.filter(pk=cls.anon.pk).update(department=cls.dept, is_active=True)
         cls.anon.refresh_from_db()
-        cls.admin = User.objects.create_superuser(
-            'anon_check_admin', 'aca@example.com', 'pw', department=cls.dept,
+        cls.admin = User.objects.create_user(
+            'anon_check_admin', 'aca@example.com', 'pw',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept, is_hod=True,
         )
+        OrganizationMember.objects.create(user=cls.admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
 
     def test_admin_user_and_department_lists_exclude_anonymous_user(self):
         self.client.force_login(self.admin)
@@ -2932,21 +3002,27 @@ class FormulaBreakdownTests(TestCase):
 class QAFunctionalFixesTests(TestCase):
     @classmethod
     def setUpTestData(cls):
+        from core.models import Organization, OrganizationMember
         from risks.models import Risk, RiskCategory
 
-        cls.dept = Department.objects.create(name='QA Func Dept')
+        cls.org = Organization.objects.create(name='QA Func Org')
+        cls.dept = Department.objects.create(name='QA Func Dept', organization=cls.org)
         cls.hod = User.objects.create_user(
             'qa_func_hod', password='StrongPassword!123', department=cls.dept, is_hod=True,
         )
-        cls.super = User.objects.create_superuser(
+        OrganizationMember.objects.create(user=cls.hod, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
+        cls.super = User.objects.create_user(
             'qa_func_super', email='qafunc@example.com', password='StrongPassword!123',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept, is_hod=True,
         )
+        OrganizationMember.objects.create(user=cls.super, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
         cat = RiskCategory.objects.create(name='QA Func Cat')
         Risk.objects.create(
-            title='Sample RSK Prefix Item', category=cat, owner_dept=cls.dept, likelihood=3, impact=3,
+            title='Sample RSK Prefix Item', category=cat, owner_dept=cls.dept, organization=cls.org, likelihood=3, impact=3,
         )
         for i in range(11):
-            User.objects.create_user(f'page_user_{i:02d}', password='StrongPassword!123', department=cls.dept)
+            u = User.objects.create_user(f'page_user_{i:02d}', password='StrongPassword!123', department=cls.dept)
+            OrganizationMember.objects.create(user=u, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
 
     def test_global_search_matches_bare_rsk_prefix(self):
         self.client.force_login(self.hod)
@@ -3004,6 +3080,16 @@ class Phase1AuditFixesTests(TestCase):
         cls.super = User.objects.create_superuser(
             'phase1_super', email='p1super@example.com', password='StrongPassword!123',
         )
+        from core.models import Organization, OrganizationMember
+        cls.org_p1 = Organization.objects.create(name='Phase1 Org')
+        cls.dept_a.organization = cls.org_p1
+        cls.dept_a.save(update_fields=['organization'])
+        cls.p1_org_admin = User.objects.create_user(
+            'phase1_org_admin', email='p1oa@example.com', password='StrongPassword!123',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept_a, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.p1_org_admin, organization=cls.org_p1, role_in_org=User.ROLE_ORG_ADMIN)
+        OrganizationMember.objects.create(user=cls.hod, organization=cls.org_p1, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
         cls.super_group, _ = Group.objects.get_or_create(name='SuperUser')
 
         cls.asset = Asset.objects.create(
@@ -3082,11 +3168,11 @@ class Phase1AuditFixesTests(TestCase):
         self.assertEqual(self.kri.readings.count(), 2)
 
     def test_roles_permissions_counts_superusers_even_without_group_membership(self):
-        self.client.force_login(self.super)
+        self.client.force_login(self.p1_org_admin)
         resp = self.client.get(reverse('core:roles_permissions'))
         self.assertEqual(resp.status_code, 200)
-        su_row = next(r for r in resp.context['rows'] if r['group'] == self.super_group)
-        self.assertGreaterEqual(su_row['user_count'], 1)
+        oa_row = next(r for r in resp.context['rbac_roles'] if r['code'] == User.ROLE_ORG_ADMIN)
+        self.assertGreaterEqual(oa_row['user_count'], 1)
 
     def test_global_search_displays_record_ids(self):
         self.client.force_login(self.hod)
@@ -3150,36 +3236,47 @@ class Phase2SecurityFixesTests(TestCase):
     def setUpTestData(cls):
         from django.contrib.auth.models import Group
 
-        cls.dept_a = Department.objects.create(name='Sec Dept A')
-        cls.dept_b = Department.objects.create(name='Sec Dept B')
+        from core.models import Organization, OrganizationMember
+        cls.org = Organization.objects.create(name='Sec Org P2')
+        cls.dept_a = Department.objects.create(name='Sec Dept A', organization=cls.org)
+        cls.dept_b = Department.objects.create(name='Sec Dept B', organization=cls.org)
         cls.dept_audit = Department.objects.create(
-            name='Internal Audit P2', has_org_read_oversight=True,
+            name='Internal Audit P2', organization=cls.org, has_org_read_oversight=True,
         )
         cls.super_group, _ = Group.objects.get_or_create(name='SuperUser')
         cls.hod_group, _ = Group.objects.get_or_create(name='HOD')
         cls.staff_group, _ = Group.objects.get_or_create(name='Standard Staff')
 
-        cls.admin = User.objects.create_superuser(
-            'p2_admin', 'p2a@example.com', 'pw',
+        cls.super = User.objects.create_superuser(
+            'p2_super', 'p2su@example.com', 'pw',
         )
+        cls.admin = User.objects.create_user(
+            'p2_admin', 'p2a@example.com', 'pw',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept_a, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
         cls.hod_a = User.objects.create_user(
             'p2_hod_a', 'p2ha@example.com', 'pw',
             department=cls.dept_a, is_hod=True,
         )
+        OrganizationMember.objects.create(user=cls.hod_a, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
         cls.hod_a.groups.add(cls.hod_group)
         cls.staff_a = User.objects.create_user(
             'p2_staff_a', 'p2sa@example.com', 'pw',
             department=cls.dept_a, is_hod=False,
         )
+        OrganizationMember.objects.create(user=cls.staff_a, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
         cls.staff_a.groups.add(cls.staff_group)
         cls.hod_b = User.objects.create_user(
             'p2_hod_b', 'p2hb@example.com', 'pw',
             department=cls.dept_b, is_hod=True,
         )
+        OrganizationMember.objects.create(user=cls.hod_b, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
         cls.audit_hod = User.objects.create_user(
             'p2_audit', 'p2aud@example.com', 'pw',
             department=cls.dept_audit, is_hod=True,
         )
+        OrganizationMember.objects.create(user=cls.audit_hod, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
 
     def test_history_list_excludes_metadata_and_other_departments(self):
         from core.notifications import Notification
@@ -3188,14 +3285,14 @@ class Phase2SecurityFixesTests(TestCase):
         cat, _ = AssetCategory.objects.get_or_create(name='Server')
         Asset.objects.create(
             asset_id='AST-P2-A', name='Dept A Secret Server',
-            category=cat, owner_dept=self.dept_a,
+            category=cat, owner_dept=self.dept_a, organization=self.org,
         )
         Asset.objects.create(
             asset_id='AST-P2-B', name='Dept B Secret Server',
-            category=cat, owner_dept=self.dept_b,
+            category=cat, owner_dept=self.dept_b, organization=self.org,
         )
         Notification.objects.create(
-            recipient=self.hod_b, owner_dept=self.dept_b,
+            recipient=self.hod_b, owner_dept=self.dept_b, organization=self.org,
             kind='ticket_assigned', title='Private Ping For B',
         )
 
@@ -3216,29 +3313,25 @@ class Phase2SecurityFixesTests(TestCase):
         )
 
     def test_department_list_and_user_filter_scoped_for_single_dept_hod(self):
+        # Single-dept Compliance Officer HOD cannot access /admin-ui/ (ORG_ADMIN only)
         self.client.force_login(self.hod_a)
+        self.assertEqual(self.client.get(reverse('core:departments_list')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('core:users_list')).status_code, 403)
+
+        self.client.force_login(self.admin)
         dept_resp = self.client.get(reverse('core:departments_list'))
         self.assertEqual(dept_resp.status_code, 200)
         self.assertContains(dept_resp, 'Sec Dept A')
-        self.assertNotContains(dept_resp, 'Sec Dept B')
-
-        user_resp = self.client.get(reverse('core:users_list'))
-        self.assertEqual(user_resp.status_code, 200)
-        dept_pks = list(user_resp.context['departments'].values_list('pk', flat=True))
-        self.assertEqual(dept_pks, [self.dept_a.pk])
-
-        self.client.force_login(self.audit_hod)
-        audit_dept_resp = self.client.get(reverse('core:departments_list'))
-        self.assertContains(audit_dept_resp, 'Sec Dept A')
-        self.assertContains(audit_dept_resp, 'Sec Dept B')
+        self.assertContains(dept_resp, 'Sec Dept B')
 
     def test_shareable_users_and_groups_exclude_superusers_and_self(self):
         from core.templatetags.permissions_tags import shareable_groups, shareable_users
 
         users = list(shareable_users(self.hod_a))
-        self.assertNotIn(self.admin, users)
+        self.assertNotIn(self.super, users)
         self.assertNotIn(self.hod_a, users)
         self.assertIn(self.staff_a, users)
+        self.assertIn(self.admin, users)
 
         groups = list(shareable_groups())
         self.assertNotIn(self.super_group, groups)
@@ -3289,17 +3382,26 @@ class Phase2FormAndUserAdminTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.dept_a = Department.objects.create(name='Form Dept A')
+        from core.models import Organization, OrganizationMember
+
+        cls.org = Organization.objects.create(name='Form Admin Org')
+        cls.dept_a = Department.objects.create(name='Form Dept A', organization=cls.org)
         cls.dept_b = Department.objects.create(name='Form Dept B')
-        cls.admin = User.objects.create_superuser('p2_uadmin', 'ua@example.com', 'AdminPass123!')
+        cls.admin = User.objects.create_user(
+            'p2_uadmin', 'ua@example.com', 'AdminPass123!',
+            role=User.ROLE_ORG_ADMIN, department=cls.dept_a, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=cls.admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
         cls.hod_a = User.objects.create_user(
             'p2_fhod_a', 'fha@example.com', 'HodPass123!',
             department=cls.dept_a, is_hod=True,
         )
+        OrganizationMember.objects.create(user=cls.hod_a, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
         cls.staff_a = User.objects.create_user(
             'p2_fstaff_a', 'fsa@example.com', 'StaffPass123!',
             department=cls.dept_a, is_hod=False,
         )
+        OrganizationMember.objects.create(user=cls.staff_a, organization=cls.org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
         cls.staff_b = User.objects.create_user(
             'p2_fstaff_b', 'fsb@example.com', 'StaffBPass123!',
             department=cls.dept_b, is_hod=False,

@@ -87,8 +87,9 @@ class MultiTenantEndToEndIntegrationTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir, override_settings(
             MEDIA_ROOT=tmp_dir, AUDIT_LOG_DIR=tmp_dir
         ):
-            # 1. Lead Auditor onboards Integration Corp and invites Assistant + Compliance Officer
-            self.client.force_login(self.lead)
+            # 1. Superadmin creates Integration Corp & provisions its Org Admin,
+            #    then Org Admin assigns Lead Auditor and invites Assistant + Compliance Officer
+            self.client.force_login(self.superadmin)
             resp_org = self.client.post(reverse('core:org_create'), {
                 'name': 'Integration Corp',
                 'industry': 'FinTech',
@@ -98,6 +99,25 @@ class MultiTenantEndToEndIntegrationTests(TestCase):
             self.assertEqual(resp_org.status_code, 302)
             org = Organization.objects.get(name='Integration Corp')
             dept = org.get_default_department()
+
+            r_oa = self.client.post(reverse('core:platform_create_org_admin'), {
+                'organization': str(org.pk),
+                'username': 'int_org_admin',
+                'email': 'oa@intcorp.example.com',
+                'first_name': 'Int',
+                'last_name': 'Admin',
+                'password': self.pw,
+            })
+            self.assertEqual(r_oa.status_code, 302)
+            int_org_admin = User.objects.get(username='int_org_admin')
+            int_org_admin.must_change_password = False
+            int_org_admin.save(update_fields=['must_change_password'])
+
+            self.client.force_login(int_org_admin)
+            self.client.post(reverse('core:org_members', args=[org.pk]), {
+                'action': 'assign_existing',
+                'user_id': str(self.lead.pk),
+            })
 
             r_inv_asst = self.client.post(reverse('core:org_members', args=[org.pk]), {
                 'action': 'invite_new',
@@ -127,6 +147,7 @@ class MultiTenantEndToEndIntegrationTests(TestCase):
             officer.refresh_from_db()
 
             # 2. Lead Auditor creates scoped GRC records inside Integration Corp
+            self.client.force_login(self.lead)
             self.client.post(reverse('core:org_switch'), {'organization_id': org.pk})
             asset = Asset.objects.create(
                 name='Integration Payment Gateway', criticality=4,
@@ -312,35 +333,43 @@ class MultiRoleFunctionalTests(TestCase):
             owner_dept=cls.dept_a, organization=cls.org_a, status='draft',
         )
 
-    def test_superadmin_lead_auditor_lifecycle_blocks_and_reenables_login(self):
+    def test_superadmin_org_admin_lifecycle_blocks_and_reenables_login(self):
+        # Superadmin creates Org + Org Admin cleanly, while Lead Auditor creation endpoint is 403
         self.client.force_login(self.superadmin)
-        create_resp = self.client.post(reverse('core:platform_create_auditor'), {
-            'username': 'new_auditor_fn',
-            'email': 'newaud@example.com',
+        self.assertEqual(
+            self.client.post(reverse('core:platform_create_auditor'), {
+                'username': 'blocked_auditor', 'password': self.pw,
+            }).status_code,
+            403,
+        )
+        create_resp = self.client.post(reverse('core:platform_create_org_admin'), {
+            'organization': str(self.org_a.pk),
+            'username': 'new_org_admin_fn',
+            'email': 'newoa@example.com',
             'first_name': 'New',
-            'last_name': 'Auditor',
+            'last_name': 'OrgAdmin',
             'password': self.pw,
         })
         self.assertEqual(create_resp.status_code, 302)
-        aud = User.objects.get(username='new_auditor_fn')
-        self.assertEqual(aud.role, User.ROLE_LEAD_AUDITOR)
+        oa = User.objects.get(username='new_org_admin_fn')
+        self.assertEqual(oa.role, User.ROLE_ORG_ADMIN)
 
         # Suspend -> login rejected
-        self.client.post(reverse('core:platform_auditor_action', args=[aud.pk]), {'action': 'suspend'})
+        self.client.post(reverse('core:platform_auditor_action', args=[oa.pk]), {'action': 'suspend'})
         self.client.logout()
-        bad_login = self.client.post(reverse('login'), {'username': 'new_auditor_fn', 'password': self.pw})
+        bad_login = self.client.post(reverse('login'), {'username': 'new_org_admin_fn', 'password': self.pw})
         self.assertEqual(bad_login.status_code, 200)
         self.assertFalse(bad_login.wsgi_request.user.is_authenticated)
 
-        # Reactivate & clear forced password rotation -> login succeeds to /portfolio/
+        # Reactivate & clear forced password rotation -> login succeeds to Org Portal (/)
         self.client.force_login(self.superadmin)
-        self.client.post(reverse('core:platform_auditor_action', args=[aud.pk]), {'action': 'reactivate'})
-        aud.refresh_from_db()
-        aud.must_change_password = False
-        aud.save(update_fields=['must_change_password'])
+        self.client.post(reverse('core:platform_auditor_action', args=[oa.pk]), {'action': 'reactivate'})
+        oa.refresh_from_db()
+        oa.must_change_password = False
+        oa.save(update_fields=['must_change_password'])
         self.client.logout()
-        ok_login = self.client.post(reverse('login'), {'username': 'new_auditor_fn', 'password': self.pw})
-        self.assertRedirects(ok_login, reverse('core:portfolio'), fetch_redirect_response=False)
+        ok_login = self.client.post(reverse('login'), {'username': 'new_org_admin_fn', 'password': self.pw})
+        self.assertRedirects(ok_login, reverse('core:dashboard'), fetch_redirect_response=False)
 
     def test_portfolio_filters_and_policy_transition_workflow(self):
         self.client.force_login(self.lead)
@@ -427,7 +456,12 @@ class OWASP2025SecurityTests(TestCase):
         self.assertEqual(r_redir.status_code, 302)
         self.assertEqual(r_redir['Location'], reverse('core:dashboard'))
 
-        self.client.force_login(self.superadmin)
+        org_admin_a = User.objects.create_user(
+            'sec25_oa_a', 'oaa25@example.com', self.pw,
+            role=User.ROLE_ORG_ADMIN, department=self.dept_a, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=org_admin_a, organization=self.org_a, role_in_org=User.ROLE_ORG_ADMIN)
+        self.client.force_login(org_admin_a)
         cache.delete(CACHE_KEY)
         with patch('core.updates.urlopen', return_value=_FakeReleaseResponse({'tag_name': 'v4.1.0', 'name': 'v4.1.0'})):
             r_upd = self.client.post(reverse('core:system_updates_check'), {'next': '//evil.example/steal'})
@@ -494,10 +528,15 @@ class OWASP2025SecurityTests(TestCase):
         self.assertNotContains(port, '<script>alert("xss")</script>', html=False)
         self.assertContains(port, '&lt;script&gt;alert(', html=False)
 
-        # CSV formula injection neutralized in audit log export
+        # CSV formula injection neutralized in org-scoped audit log export
+        xss_admin = User.objects.create_user(
+            'xss_oa', 'xssoa@example.com', self.pw,
+            role=User.ROLE_ORG_ADMIN, department=xss_org.get_default_department(), is_hod=True,
+        )
+        OrganizationMember.objects.create(user=xss_admin, organization=xss_org, role_in_org=User.ROLE_ORG_ADMIN)
         record_audit_event(
             action='updated',
-            actor=self.superadmin,
+            actor=xss_admin,
             app_label='core',
             model_name='organization',
             model_label='Organization',
@@ -506,7 +545,7 @@ class OWASP2025SecurityTests(TestCase):
             organization=xss_org,
             summary='=HYPERLINK("http://evil.example","click")',
         )
-        self.client.force_login(self.superadmin)
+        self.client.force_login(xss_admin)
         csv_resp = self.client.get(reverse('core:history_export'))
         self.assertEqual(csv_resp.status_code, 200)
         body = csv_resp.content.decode('utf-8')

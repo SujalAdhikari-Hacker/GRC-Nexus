@@ -118,13 +118,20 @@ class CSRFTests(TestCase):
 class InjectionAndXSSSTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.user = User.objects.create_superuser(
+        from core.models import Organization, OrganizationMember
+
+        cls.org = Organization.objects.create(name='Security Test Org')
+        cls.dept = Department.objects.create(name='Security Test Dept', organization=cls.org)
+        cls.user = User.objects.create_user(
             username='security_admin',
             email='security@example.com',
             password='A-very-long-unique-passphrase-42!',
+            role=User.ROLE_ORG_ADMIN,
+            department=cls.dept,
+            is_hod=True,
         )
-        cls.dept = Department.objects.create(name='Security Test Dept')
-        cls.category = AssetCategory.objects.create(name='Security Test Category')
+        OrganizationMember.objects.create(user=cls.user, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
+        cls.category = AssetCategory.objects.create(name='Security Test Category', organization=cls.org)
 
     def setUp(self):
         self.client.force_login(self.user)
@@ -841,9 +848,13 @@ class AdminSuperuserOnlyTests(TestCase):
                 self.assertEqual(resp.status_code, 302)
                 self.assertIn('/admin/login/', resp['Location'])
 
+        from django.urls import NoReverseMatch
+
         detail_resp = self.client.get(reverse('tickets:detail', kwargs={'pk': ticket.pk}))
         self.assertEqual(detail_resp.status_code, 200)
-        self.assertNotContains(detail_resp, reverse('admin:tickets_ticket_change', args=[ticket.pk]))
+        self.assertNotContains(detail_resp, '/admin/')
+        with self.assertRaises(NoReverseMatch):
+            reverse('admin:tickets_ticket_change', args=[ticket.pk])
 
     def test_superuser_can_open_django_admin(self):
         self.client.force_login(self.superuser)
@@ -1016,19 +1027,33 @@ class SessionRevocationTests(TestCase):
         )
 
     def test_superuser_admin_session_revocation(self):
+        from core.models import Organization, OrganizationMember
+
+        org = Organization.objects.create(name='Session Revoke Org')
+        dept = Department.objects.create(name='Session Revoke Dept', organization=org)
+        self.user.department = dept
+        self.user.save(update_fields=['department'])
+        OrganizationMember.objects.create(user=self.user, organization=org, role_in_org=User.ROLE_COMPLIANCE_OFFICER)
+        org_admin = User.objects.create_user(
+            'sr_org_admin', 'sroa@example.com', 'StrongPassword!123',
+            role=User.ROLE_ORG_ADMIN, department=dept, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=org_admin, organization=org, role_in_org=User.ROLE_ORG_ADMIN)
+
         victim_client = self.client_class()
         victim_client.force_login(self.user)
         self.assertEqual(victim_client.get(reverse('core:dashboard')).status_code, 200)
 
         url = reverse('core:user_revoke_sessions', kwargs={'pk': self.user.pk})
 
-        # Non-superuser cannot revoke another user's sessions
-        other_client = self.client_class()
-        other_client.force_login(self.user)
-        self.assertEqual(other_client.post(url).status_code, 403)
+        # Non-Org-Admin (including regular user and Superadmin) cannot revoke another org user's sessions
+        for actor in (self.user, self.superuser):
+            other_client = self.client_class()
+            other_client.force_login(actor)
+            self.assertEqual(other_client.post(url).status_code, 403)
 
         admin_client = self.client_class()
-        admin_client.force_login(self.superuser)
+        admin_client.force_login(org_admin)
         resp = admin_client.post(url)
         self.assertRedirects(resp, reverse('core:users_list'))
 
@@ -1099,29 +1124,30 @@ class SessionTimeoutTests(TestCase):
 
         self.client.force_login(self.superuser)
         now = time.time()
+        target_url = reverse('core:platform_dashboard')
 
         # 14 minutes idle -> stays signed in
         self._set_session_times(self.client, now - 1800, now - (14 * 60))
-        resp_ok = self.client.get(reverse('core:dashboard'))
+        resp_ok = self.client.get(target_url)
         self.assertEqual(resp_ok.status_code, 200)
 
         # 15 minutes + 1s idle -> idle expiry
         now = time.time()
         self._set_session_times(self.client, now - 1800, now - (15 * 60 + 1))
-        resp_idle = self.client.get(reverse('core:dashboard'))
+        resp_idle = self.client.get(target_url)
         self.assertRedirects(
             resp_idle,
-            f"{reverse('login')}?expired=idle&next={reverse('core:dashboard')}",
+            f"{reverse('login')}?expired=idle&next={target_url}",
         )
 
         # Active superadmin past 8h absolute -> absolute expiry
         self.client.force_login(self.superuser)
         now = time.time()
         self._set_session_times(self.client, now - (8 * 60 * 60 + 1), now - 5)
-        resp_abs = self.client.get(reverse('core:dashboard'))
+        resp_abs = self.client.get(target_url)
         self.assertRedirects(
             resp_abs,
-            f"{reverse('login')}?expired=absolute&next={reverse('core:dashboard')}",
+            f"{reverse('login')}?expired=absolute&next={target_url}",
         )
 
     def test_htmx_expired_session_returns_hx_redirect(self):

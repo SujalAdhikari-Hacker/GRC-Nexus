@@ -3,8 +3,8 @@
 {% block breadcrumb %}
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb mb-0">
-    <li class="breadcrumb-item">Platform Admin</li>
-    <li class="breadcrumb-item active">System Overview &amp; Lead Auditors</li>
+    <li class="breadcrumb-item">Platform Root</li>
+    <li class="breadcrumb-item active">Organizations &amp; Organization Admins</li>
   </ol>
 </nav>
 {% endblock %}
@@ -12,128 +12,19 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
-        <h4 class="mb-0"><i class="bi bi-shield-lock"></i> Platform Management Panel <span class="badge bg-danger ms-1">Superadmin</span></h4>
-        <small class="text-muted">Manage External Lead Auditors, monitor all client organizations globally, and inspect system-wide audit trails.</small>
+        <h4 class="mb-0"><i class="bi bi-shield-lock"></i> Platform Provisioning Console <span class="badge bg-danger ms-1">Superadmin</span></h4>
+        <small class="text-muted">Create client organizations and provision each organization's dedicated Organization Admin. Tenant GRC data is strictly isolated from Superadmin access.</small>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <a href="{% url 'core:history' %}" class="btn btn-sm btn-outline-dark"><i class="bi bi-clock-history"></i> Global Audit Logs</a>
-        <a href="{% url 'core:system_updates' %}" class="btn btn-sm btn-outline-dark">
-            <i class="bi bi-cloud-arrow-down"></i> System Updates
-            {% if update_available %}<span class="badge bg-warning text-dark ms-1">v{{ update_status.latest_version }}</span>{% endif %}
-        </a>
-        <form method="post" action="{% url 'core:system_updates_check' %}" class="m-0">
-            {% csrf_token %}
-            <input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <button type="submit" class="btn btn-sm btn-primary" id="platformCheckUpdatesBtn">
-                <i class="bi bi-arrow-repeat"></i> Check for Updates
-            </button>
-        </form>
-        <a href="{% url 'core:settings' %}" class="btn btn-sm btn-outline-dark"><i class="bi bi-gear"></i> Platform Settings</a>
-        <a href="{% url 'core:service_runs' %}" class="btn btn-sm btn-outline-dark"><i class="bi bi-activity"></i> Service Runs</a>
+        <a href="{% url 'core:org_create' %}" class="btn btn-sm btn-primary"><i class="bi bi-building-add"></i> New Organization</a>
+        <a href="{% url 'admin:index' %}" class="btn btn-sm btn-dark"><i class="bi bi-database-lock"></i> Open Django Base (/admin/)</a>
     </div>
 </div>
 
 <div class="row g-3 mb-3">
-    <div class="col-md-2"><div class="stat-card"><div class="value">{{ total_orgs }}</div><div class="label">Client Orgs ({{ active_orgs }} active)</div></div></div>
-    <div class="col-md-2"><div class="stat-card"><div class="value text-primary">{{ lead_auditor_count }}</div><div class="label">Lead Auditors ({{ pending_auditors_count }} pending)</div></div></div>
-    <div class="col-md-2"><div class="stat-card"><div class="value">{{ assistant_count }}</div><div class="label">Audit Assistants</div></div></div>
-    <div class="col-md-2"><div class="stat-card"><div class="value">{{ officer_count }}</div><div class="label">Compliance Officers</div></div></div>
-    <div class="col-md-2"><div class="stat-card"><div class="value text-warning">{{ global_audits_count }}</div><div class="label">Total Audits</div></div></div>
-    <div class="col-md-2"><div class="stat-card"><div class="value text-danger">{{ today_audit_events }}</div><div class="label">Audit Events Today</div></div></div>
-</div>
-
-<div class="row g-3 mb-3">
-    <div class="col-lg-8">
-        <div class="card h-100">
-            <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                <strong>Lead Auditors ({{ lead_auditor_count }})</strong>
-            </div>
-            <div class="table-responsive">
-                <table class="table table-sm table-hover mb-0 align-middle">
-                    <thead class="table-light">
-                        <tr>
-                            <th>Auditor</th>
-                            <th>Status</th>
-                            <th>Client Orgs</th>
-                            <th class="text-end">Lifecycle Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                    {% for auditor in lead_auditors %}
-                        <tr>
-                            <td>
-                                <div class="fw-semibold">{{ auditor.get_full_name|default:auditor.username }}</div>
-                                <small class="text-muted">{{ auditor.username }}{% if auditor.email %} · {{ auditor.email }}{% endif %}</small>
-                            </td>
-                            <td>
-                                {% if auditor.account_status == 'active' and auditor.is_active %}
-                                    <span class="badge bg-success">Active</span>
-                                {% elif auditor.account_status == 'pending' %}
-                                    <span class="badge bg-warning text-dark">Pending Approval</span>
-                                {% else %}
-                                    <span class="badge bg-danger">Suspended</span>
-                                {% endif %}
-                            </td>
-                            <td class="small">{{ auditor.organization_memberships.count }} member · {{ auditor.created_organizations.count }} created</td>
-                            <td class="text-end text-nowrap">
-                                <form method="post" action="{% url 'core:platform_auditor_action' auditor.pk %}" class="d-inline">
-                                    {% csrf_token %}
-                                    {% if auditor.account_status == 'pending' %}
-                                        <button name="action" value="approve" class="btn btn-sm btn-success">Approve</button>
-                                    {% elif auditor.account_status == 'suspended' or not auditor.is_active %}
-                                        <button name="action" value="reactivate" class="btn btn-sm btn-outline-success">Reactivate</button>
-                                    {% else %}
-                                        <button name="action" value="suspend" class="btn btn-sm btn-outline-danger">Suspend</button>
-                                    {% endif %}
-                                    <button name="action" value="revoke_sessions" class="btn btn-sm btn-outline-secondary">Revoke Sessions</button>
-                                </form>
-                                <a href="{% url 'core:user_update' auditor.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
-                            </td>
-                        </tr>
-                    {% empty %}
-                        <tr><td colspan="4" class="text-center text-muted py-4">No Lead Auditors provisioned yet.</td></tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-lg-4">
-        <div class="card h-100">
-            <div class="card-header bg-white"><strong><i class="bi bi-person-plus"></i> Create Lead Auditor</strong></div>
-            <div class="card-body">
-                <form method="post" action="{% url 'core:platform_create_auditor' %}">
-                    {% csrf_token %}
-                    <div class="mb-2">
-                        <label class="form-label small" for="{{ auditor_form.username.id_for_label }}">Username</label>
-                        {{ auditor_form.username }}
-                        {% for err in auditor_form.username.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
-                    </div>
-                    <div class="row g-2 mb-2">
-                        <div class="col-6">
-                            <label class="form-label small" for="{{ auditor_form.first_name.id_for_label }}">First Name</label>
-                            {{ auditor_form.first_name }}
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label small" for="{{ auditor_form.last_name.id_for_label }}">Last Name</label>
-                            {{ auditor_form.last_name }}
-                        </div>
-                    </div>
-                    <div class="mb-2">
-                        <label class="form-label small" for="{{ auditor_form.email.id_for_label }}">Email</label>
-                        {{ auditor_form.email }}
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small" for="{{ auditor_form.password.id_for_label }}">Initial Password</label>
-                        {{ auditor_form.password }}
-                        {% for err in auditor_form.password.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
-                    </div>
-                    <button type="submit" class="btn btn-sm btn-primary w-100">Create Lead Auditor Account</button>
-                </form>
-            </div>
-        </div>
-    </div>
+    <div class="col-md-4"><div class="stat-card"><div class="value">{{ total_orgs }}</div><div class="label">Total Organizations ({{ active_orgs }} active)</div></div></div>
+    <div class="col-md-4"><div class="stat-card"><div class="value text-info">{{ onboarding_orgs }}</div><div class="label">Onboarding Organizations</div></div></div>
+    <div class="col-md-4"><div class="stat-card"><div class="value text-dark">{{ org_admin_count }}</div><div class="label">Organization Admins</div></div></div>
 </div>
 
 <div class="row g-3 mb-3">
@@ -141,7 +32,7 @@
         <div class="card h-100">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <strong><i class="bi bi-person-gear"></i> Organization Admins ({{ org_admin_count }})</strong>
-                <span class="small text-muted">Each Admin manages one client company's users, departments &amp; Django base</span>
+                <span class="small text-muted">Each Admin holds full admin rights &amp; /org-admin/db/ strictly within their assigned company</span>
             </div>
             <div class="table-responsive">
                 <table class="table table-sm table-hover mb-0 align-middle">
@@ -150,7 +41,7 @@
                             <th>Admin Account</th>
                             <th>Organization</th>
                             <th>Status</th>
-                            <th class="text-end">Lifecycle Actions</th>
+                            <th class="text-end">Account Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -184,7 +75,7 @@
                                     {% endif %}
                                     <button name="action" value="revoke_sessions" class="btn btn-sm btn-outline-secondary">Revoke Sessions</button>
                                 </form>
-                                <a href="{% url 'core:user_update' oa.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
+                                <a href="{% url 'admin:core_user_change' oa.pk %}" class="btn btn-sm btn-outline-dark">Django Base</a>
                             </td>
                         </tr>
                     {% empty %}
@@ -240,7 +131,7 @@
 
 <div class="card">
     <div class="card-header bg-white d-flex justify-content-between align-items-center">
-        <strong>All Client Organizations ({{ total_orgs }})</strong>
+        <strong>Client Organizations ({{ total_orgs }})</strong>
         <a href="{% url 'core:org_create' %}" class="btn btn-sm btn-primary">+ New Organization</a>
     </div>
     <div class="table-responsive">
@@ -249,11 +140,9 @@
                 <tr>
                     <th>Organization</th>
                     <th>Industry</th>
-                    <th>Lead Owner</th>
                     <th>Status</th>
                     <th>Members</th>
-                    <th>Frameworks</th>
-                    <th class="text-end">Support Actions</th>
+                    <th class="text-end">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -261,7 +150,6 @@
                 <tr>
                     <td class="fw-semibold">{{ org.name }}</td>
                     <td class="small text-muted">{{ org.industry|default:"—" }}</td>
-                    <td class="small">{{ org.created_by_auditor.username|default:"—" }}</td>
                     <td>
                         <form method="post" action="{% url 'core:platform_org_status' org.pk %}" class="d-inline-flex gap-1 align-items-center m-0">
                             {% csrf_token %}
@@ -274,19 +162,13 @@
                         </form>
                     </td>
                     <td class="small">{{ org.memberships.count }}</td>
-                    <td class="small">{{ org.assigned_frameworks.count }}</td>
                     <td class="text-end text-nowrap">
-                        <form method="post" action="{% url 'core:org_switch' %}" class="d-inline">
-                            {% csrf_token %}
-                            <input type="hidden" name="organization_id" value="{{ org.pk }}">
-                            <button type="submit" class="btn btn-sm btn-dark">Enter Workspace</button>
-                        </form>
-                        <a href="{% url 'core:history' %}?org={{ org.pk }}" class="btn btn-sm btn-outline-dark">Logs</a>
-                        <a href="{% url 'core:org_members' org.pk %}" class="btn btn-sm btn-outline-dark">Team</a>
+                        <a href="{% url 'core:org_update' org.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
+                        <a href="{% url 'admin:core_organization_change' org.pk %}" class="btn btn-sm btn-outline-secondary">Django Base</a>
                     </td>
                 </tr>
             {% empty %}
-                <tr><td colspan="7" class="text-center text-muted py-4">No client organizations created yet.</td></tr>
+                <tr><td colspan="5" class="text-center text-muted py-4">No client organizations created yet.</td></tr>
             {% endfor %}
             </tbody>
         </table>

@@ -217,20 +217,14 @@ class MultiTenantPlatformTests(TestCase):
         self.assertContains(assets_b, 'Beta EHR Cluster')
         self.assertNotContains(assets_b, 'Alpha Core Server')
 
-        # Lead Auditor can onboard a new org and assign frameworks
-        new_org_resp = self.client.post(reverse('core:org_create'), {
-            'name': 'Gamma Bank',
-            'industry': 'Banking',
-            'status': 'active',
-            'assigned_frameworks': [self.fw.pk],
-        })
-        self.assertEqual(new_org_resp.status_code, 302)
-        gamma = Organization.objects.get(name='Gamma Bank')
-        self.assertEqual(gamma.created_by_auditor, self.lead_auditor)
-
-        # Lead Auditor is blocked from Superadmin Platform Panel & Audit Logs
+        # Lead Auditor CANNOT onboard orgs, invite members, or access Platform Panel / Audit Logs / /org-admin/db/
+        self.assertEqual(self.client.get(reverse('core:org_create')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('core:org_members', args=[self.org_a.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('frameworks:delete', args=[self.fw.pk])).status_code, 403)
         self.assertEqual(self.client.get(reverse('core:platform_dashboard')).status_code, 403)
         self.assertEqual(self.client.get(reverse('core:history')).status_code, 403)
+        self.assertEqual(self.client.get('/admin-ui/users/').status_code, 403)
+        self.assertEqual(self.client.get('/org-admin/db/').status_code, 403)
 
     def test_audit_assistant_scope_and_sign_off_restrictions(self):
         self.client.force_login(self.assistant)
@@ -328,33 +322,45 @@ class MultiTenantPlatformTests(TestCase):
         self.assertEqual(self.audit_a.status, 'approved')
         self.assertEqual(self.audit_a.signed_off_by, self.lead_auditor)
 
-        # Superadmin Platform Panel manages Lead Auditors and filters global Audit Logs by org
+        # Superadmin Platform Panel ONLY manages Organizations & Organization Admins (blocked from all tenant data)
         self.client.force_login(self.superadmin)
         plat = self.client.get(reverse('core:platform_dashboard'))
         self.assertEqual(plat.status_code, 200)
-        self.assertContains(plat, 'mt_lead')
         self.assertContains(plat, 'Alpha FinTech')
+        self.assertNotContains(plat, 'mt_lead')
 
+        # Superadmin CANNOT create Lead Auditors, enter client workspaces, or open tenant GRC modules
+        self.assertEqual(
+            self.client.post(reverse('core:platform_create_auditor'), {
+                'username': 'blocked_lead', 'password': self.pw,
+            }).status_code,
+            403,
+        )
         self.assertEqual(
             self.client.post(reverse('core:platform_auditor_action', args=[self.lead_auditor.pk]), {'action': 'suspend'}).status_code,
-            302,
+            403,
         )
-        self.lead_auditor.refresh_from_db()
-        self.assertEqual(self.lead_auditor.account_status, 'suspended')
-        self.assertFalse(self.lead_auditor.is_active)
+        self.assertEqual(self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk}).status_code, 403)
+        for blocked_url in (
+            reverse('core:portfolio'),
+            reverse('assets:list'),
+            reverse('risks:list'),
+            reverse('core:history'),
+            '/admin-ui/users/',
+            '/org-admin/db/',
+            '/ai/',
+        ):
+            self.assertEqual(self.client.get(blocked_url).status_code, 403, blocked_url)
 
-        # Reactivate cleanly
+        # Global Django Base (/admin/) exposes ONLY Organization, OrganizationMember, User (not tenant Asset/Risk/Vendor)
+        from django.contrib import admin as django_admin
         self.assertEqual(
-            self.client.post(reverse('core:platform_auditor_action', args=[self.lead_auditor.pk]), {'action': 'reactivate'}).status_code,
-            302,
+            {m.__name__ for m in django_admin.site._registry.keys()},
+            {'User', 'Organization', 'OrganizationMember'},
         )
-        self.lead_auditor.refresh_from_db()
-        self.assertTrue(self.lead_auditor.is_active)
-
-        # Audit Logs record organization filter
-        hist = self.client.get(reverse('core:history'), {'org': self.org_a.pk})
-        self.assertEqual(hist.status_code, 200)
-        self.assertTrue(AuditLog.objects.filter(organization=self.org_a).exists())
+        self.assertEqual(self.client.get('/admin/').status_code, 200)
+        self.assertEqual(self.client.get('/admin/core/organization/').status_code, 200)
+        self.assertEqual(self.client.get('/admin/core/user/').status_code, 200)
 
     def test_notifications_pending_counters_and_digest_strict_tenant_isolation(self):
         from core.announcements import AUDIENCE_ALL, AUDIENCE_USERS, send_announcement
@@ -390,8 +396,8 @@ class MultiTenantPlatformTests(TestCase):
         n_b.refresh_from_db()
         self.assertFalse(n_b.is_cleared)
 
-        # Superadmin inside Org A only sees Org A notifications & Org A pending counts
-        self.client.force_login(self.superadmin)
+        # Lead Auditor inside Org A only sees Org A notifications & Org A pending counts
+        self.client.force_login(self.lead_auditor)
         self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk})
         sup_notifs = self.client.get(reverse('core:notifications'))
         self.assertContains(sup_notifs, 'Alpha Asset Unowned')
@@ -518,9 +524,15 @@ class MultiTenantPlatformTests(TestCase):
         self.assertNotIn(self.officer_b.pk, standalone_tf.fields['assigned_to'].queryset.values_list('pk', flat=True))
 
     def test_admin_users_roles_and_org_removal_tenant_isolation(self):
-        # Superadmin inside Org A sees ONLY Org A users & org-scoped role counts
-        self.client.force_login(self.superadmin)
-        self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk})
+        # Org A Admin sees ONLY Org A users & org-scoped role counts
+        org_admin_a = User.objects.create_user(
+            'mt_org_admin_a', 'moaa@example.com', self.pw,
+            role=User.ROLE_ORG_ADMIN, department=self.dept_a, is_hod=True,
+        )
+        OrganizationMember.objects.create(
+            user=org_admin_a, organization=self.org_a, role_in_org=User.ROLE_ORG_ADMIN,
+        )
+        self.client.force_login(org_admin_a)
         users_resp = self.client.get(reverse('core:users_list'))
         self.assertEqual(users_resp.status_code, 200)
         self.assertContains(users_resp, 'mt_officer_a')
@@ -658,11 +670,22 @@ class MultiTenantPlatformTests(TestCase):
         new_cat_a = AssetCategory.objects.get(name='Alpha Payment Nodes')
         self.assertEqual(new_cat_a.organization_id, self.org_a.pk)
 
-        # Cannot privilege-escalate user role to SUPERADMIN or LEAD_AUDITOR via /admin-ui/users/new/
+        # Cannot privilege-escalate user role to SUPERADMIN via /admin-ui/users/new/,
+        # while ORG_ADMIN can manage all tenant & audit roles inside their org.
         u_form_resp = self.client.get(reverse('core:user_create'))
         self.assertEqual(u_form_resp.status_code, 200)
         allowed_roles = {k for k, _ in u_form_resp.context['form'].fields['role'].choices}
-        self.assertEqual(allowed_roles, {User.ROLE_COMPLIANCE_OFFICER, User.ROLE_ORG_ADMIN})
+        self.assertEqual(allowed_roles, {
+            User.ROLE_COMPLIANCE_OFFICER,
+            User.ROLE_ORG_ADMIN,
+            User.ROLE_LEAD_AUDITOR,
+            User.ROLE_AUDIT_ASSISTANT,
+        })
+        self.assertNotIn(User.ROLE_SUPERADMIN, allowed_roles)
+
+        # Superadmin CANNOT open /org-admin/db/ either (returns 403)
+        self.client.force_login(self.superadmin)
+        self.assertEqual(self.client.get('/org-admin/db/').status_code, 403)
 
         # Org B Admin sees ONLY Org B vendors (MS Office, Meta) & categories, and Excel import rejects Org A's AWS
         self.client.force_login(admin_b)
@@ -712,3 +735,54 @@ class MultiTenantPlatformTests(TestCase):
         self.client.force_login(self.lead_auditor)
         self.client.post(reverse('core:org_switch'), {'organization_id': self.org_a.pk})
         self.assertEqual(self.client.get('/org-admin/db/').status_code, 403)
+
+        # Global /admin/ (Django Base for Superadmin) exposes ONLY Organization,
+        # OrganizationMember, and User (to add Organizations & Organization Admins).
+        from django.contrib import admin as django_admin
+
+        registered_models = set(django_admin.site._registry.keys())
+        self.assertEqual(
+            {m._meta.label_lower for m in registered_models},
+            {'core.organization', 'core.organizationmember', 'core.user'},
+        )
+        self.client.force_login(self.superadmin)
+        self.assertEqual(self.client.get('/admin/').status_code, 200)
+        self.assertEqual(self.client.get('/admin/vendors/vendor/').status_code, 404)
+        self.assertEqual(self.client.get('/org-admin/db/').status_code, 403)
+
+        # Superadmin can add an Organization and an Org Admin directly via /admin/
+        add_org_resp = self.client.post('/admin/core/organization/add/', {
+            'name': 'Gamma Global Corp',
+            'industry': 'Energy',
+            'status': 'active',
+            'contact_email': 'ops@gamma.example',
+            'notes': '',
+            'memberships-TOTAL_FORMS': '0',
+            'memberships-INITIAL_FORMS': '0',
+            'memberships-MIN_NUM_FORMS': '0',
+            'memberships-MAX_NUM_FORMS': '1000',
+        })
+        self.assertEqual(add_org_resp.status_code, 302)
+        gamma = Organization.objects.get(name='Gamma Global Corp')
+
+        add_user_resp = self.client.post('/admin/core/user/add/', {
+            'organization': gamma.pk,
+            'username': 'gamma_org_admin',
+            'email': 'oa@gamma.example',
+            'first_name': 'Gamma',
+            'last_name': 'Admin',
+            'password1': 'GammaStrongPass!2026',
+            'password2': 'GammaStrongPass!2026',
+        })
+        self.assertEqual(add_user_resp.status_code, 302)
+        gamma_admin = User.objects.get(username='gamma_org_admin')
+        self.assertEqual(gamma_admin.role, User.ROLE_ORG_ADMIN)
+        self.assertFalse(gamma_admin.is_superuser)
+        self.assertFalse(gamma_admin.is_staff)
+        self.assertTrue(gamma_admin.is_org_admin)
+        self.assertEqual(gamma_admin.department.organization_id, gamma.pk)
+        self.assertTrue(
+            OrganizationMember.objects.filter(
+                user=gamma_admin, organization=gamma, role_in_org=User.ROLE_ORG_ADMIN,
+            ).exists()
+        )
