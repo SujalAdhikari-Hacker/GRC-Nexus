@@ -9,7 +9,7 @@ Thank you to everyone who has contributed to **GRC Nexus**.
 - Role: Founder, Architect, Lead Developer
 - Contributions:
   - Full-stack architecture (Django 5.2 backend, Bootstrap/HTMX UI, Chart.js, WeasyPrint, FastAPI Hybrid-RAG AI Co-Pilot)
-  - Data model & security engineering (14 Django apps, PostgreSQL `FORCE ROW LEVEL SECURITY`, 613 automated tests)
+  - Data model & security engineering (14 Django apps, PostgreSQL `FORCE ROW LEVEL SECURITY`, 615 automated tests)
   - Multi-scanner ingestion, cascade correlation, and multiplicative residual risk engine
   - 5-tier multi-tenant RBAC, isolated Organization Django Base (`/org-admin/db/`), object-level permissions (`django-guardian`), and forensic audit trail
   - Executive PDF report packs with embedded charts and threat intelligence feeds (MITRE ATT&CK, NVD, CISA KEV, EPSS)

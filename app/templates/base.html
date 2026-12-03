@@ -300,14 +300,17 @@
                     <i class="bi bi-building"></i> {{ active_organization.name|truncatechars:24 }}
                 </span>
                 {% endif %}
+                {% if not is_superadmin %}
                 <button type="button" class="topbar-search" data-palette-open aria-label="Open search">
                     <i class="bi bi-search" aria-hidden="true"></i>
                     <span class="search-placeholder">Search...</span>
                     <span class="kbd">⌘K</span>
                 </button>
+                {% endif %}
                 <button type="button" class="topbar-btn" data-theme-toggle title="Toggle theme" aria-label="Toggle colour theme">
                     <i class="bi bi-moon-stars" aria-hidden="true"></i>
                 </button>
+                {% if not is_superadmin %}
                 <div class="notification-bell-wrap" id="notificationBellWrap">
                     <button type="button" class="topbar-btn" id="notificationBellBtn" title="Notifications" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">
                         <i class="bi bi-bell" aria-hidden="true"></i>
@@ -339,6 +342,7 @@
                         </div>
                     </div>
                 </div>
+                {% endif %}
 
                 <a href="{% url 'core:settings' %}" class="topbar-btn" title="Settings" aria-label="Settings">
                     <i class="bi bi-gear" aria-hidden="true"></i>
@@ -368,6 +372,7 @@
                         {% if is_superadmin %}
                         <a href="{% url 'core:platform_dashboard' %}" class="user-menu-item"><i class="bi bi-shield-lock"></i><span>Platform Overview</span></a>
                         <a href="{% url 'admin:index' %}" class="user-menu-item"><i class="bi bi-gear"></i><span>Django Base (/admin/)</span></a>
+                        <a href="{% url 'core:service_runs' %}" class="user-menu-item"><i class="bi bi-activity"></i><span>Service Runs</span></a>
                         <div class="user-menu-divider"></div>
                         {% endif %}
                         <a href="{% url 'password_change' %}" class="user-menu-item"><i class="bi bi-key"></i><span>Change Password</span></a>
@@ -466,7 +471,12 @@
         <footer class="app-footer">
             <div class="app-footer-links">
                 <a href="{% url 'core:help' %}">Help</a>
-                {% if not in_workspace_hub %}<a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener">Executive Report</a>{% endif %}
+                {% if is_superadmin %}
+                    <a href="{% url 'core:platform_dashboard' %}">Platform Overview</a>
+                    <a href="{% url 'core:service_runs' %}">Service Runs</a>
+                {% elif not in_workspace_hub %}
+                    <a href="{% url 'core:executive_report' %}" target="_blank" rel="noopener">Executive Report</a>
+                {% endif %}
                 {% if is_org_admin %}<a href="{% url 'core:history' %}">Audit Logs</a>{% endif %}
                 {% if is_org_admin %}<a href="{% url 'core:system_updates' %}">Updates (v{{ app_version }})</a>{% endif %}
                 <a href="{% url 'core:settings' %}">Settings</a>

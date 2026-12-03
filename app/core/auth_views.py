@@ -85,7 +85,7 @@ def _require_org_or_superadmin(request):
 
 
 def _scoped_target_users(request, active_org=None):
-    from .models import User
+    from .models import OrganizationMember, User
     from .tenancy import organization_users_queryset
 
     org = active_org if active_org is not None else getattr(request, 'organization', None)
@@ -94,7 +94,12 @@ def _scoped_target_users(request, active_org=None):
         qs = organization_users_queryset(org, qs)
     else:
         return qs.none()
-    return qs.filter(is_superuser=False).exclude(role=User.ROLE_SUPERADMIN)
+    other_org_user_ids = OrganizationMember.objects.exclude(organization=org).values('user_id')
+    return (
+        qs.filter(is_superuser=False)
+        .exclude(role=User.ROLE_SUPERADMIN)
+        .exclude(pk__in=other_org_user_ids)
+    )
 
 
 @login_required
@@ -181,14 +186,14 @@ def user_reset_password(request, pk):
 @login_required
 @require_POST
 def user_remove_mfa(request, pk):
-    """Superadmin or Organization Admin: remove 2FA for a managed user."""
+    """Organization Admin: remove 2FA for a managed user."""
     active_org = _require_org_or_superadmin(request)
     from django.utils.http import url_has_allowed_host_and_scheme
     from .audit_log import record_audit_event
-    from .models import UserMFA
+    from .mfa import org_admin_delete_mfa
 
     target = get_object_or_404(_scoped_target_users(request, active_org), pk=pk)
-    deleted_count, _ = UserMFA.objects.filter(user=target).delete()
+    deleted_count = org_admin_delete_mfa(active_org, target)
     if deleted_count:
         if target.pk == request.user.pk:
             request.session['mfa_verified'] = True

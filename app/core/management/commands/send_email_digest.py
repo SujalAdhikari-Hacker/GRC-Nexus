@@ -132,6 +132,11 @@ class Command(LoggedCommand):
                 sent += 1
                 continue
 
+            from core.tenancy import get_default_organization_for_user
+            user_org = (
+                getattr(getattr(user, 'department', None), 'organization', None)
+                or get_default_organization_for_user(user)
+            )
             delivered = send_digest_email(
                 user, items, overdue_count=overdue,
                 subject_label=(
@@ -139,6 +144,7 @@ class Command(LoggedCommand):
                     if getattr(pref, 'email_digest_frequency', 'weekly') == 'weekly'
                     else 'Daily digest'
                 ),
+                organization=user_org,
             )
             if delivered:
                 # Create the preference row if the user never opened Settings —

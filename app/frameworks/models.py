@@ -57,7 +57,7 @@ class ComplianceAssessment(_dj_models.Model):
         help_text='Auto-generated like CMP-0001.'
     )
     framework = _dj_models.ForeignKey(
-        'frameworks.Framework', on_delete=_dj_models.CASCADE,
+        'frameworks.Framework', on_delete=_dj_models.PROTECT,
         related_name='assessments'
     )
     name = _dj_models.CharField(

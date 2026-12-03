@@ -272,7 +272,7 @@ class AnnouncementEmailTests(AnnouncementTestCase):
     def setUp(self):
         super().setUp()
         EmailSettings.objects.all().delete()
-        cfg = EmailSettings.get_solo()
+        cfg = EmailSettings.get_solo(organization=self.org)
         cfg.is_enabled = True
         cfg.host = '192.168.56.10'
         cfg.port = 25
@@ -323,7 +323,7 @@ class AnnouncementEmailTests(AnnouncementTestCase):
 
     @mock.patch('core.emails.build_connection', locmem_connection)
     def test_no_email_when_smtp_is_disabled(self):
-        cfg = EmailSettings.get_solo()
+        cfg = EmailSettings.get_solo(organization=self.org)
         cfg.is_enabled = False
         cfg.save()
 

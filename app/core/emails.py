@@ -97,7 +97,7 @@ def _unique_addresses(users):
 # Sending
 # ---------------------------------------------------------------------------
 
-def send_email(subject, text_body, recipients, *, html_body=None, attachments=None):
+def send_email(subject, text_body, recipients, *, html_body=None, attachments=None, organization=None):
     """Send one message to many recipients. Returns the number delivered.
 
     Never raises: any transport error is logged and reported as ``0``.
@@ -110,9 +110,9 @@ def send_email(subject, text_body, recipients, *, html_body=None, attachments=No
         message = EmailMultiAlternatives(
             subject=subject,
             body=text_body,
-            from_email=from_header(),
+            from_email=from_header(organization=organization),
             to=recipients,
-            connection=build_connection(),
+            connection=build_connection(organization=organization),
         )
         if html_body:
             message.attach_alternative(html_body, 'text/html')
@@ -225,7 +225,7 @@ def render_text(heading, intro, items, *, cta_url=None, cta_label=None):
 # ---------------------------------------------------------------------------
 
 def send_digest_email(user, items, *, overdue_count=0, window_label='today',
-                      subject_label='Digest'):
+                      subject_label='Digest', organization=None):
     """Send ``user`` a summary of their outstanding notifications."""
     if not items:
         return 0
@@ -247,10 +247,11 @@ def send_digest_email(user, items, *, overdue_count=0, window_label='today',
         [email_for(user)],
         html_body=render_html(heading, intro, items, cta_url='/notifications/',
                               cta_label='View all notifications'),
+        organization=organization,
     )
 
 
-def send_escalation_email(recipients, items, *, dept_name=None):
+def send_escalation_email(recipients, items, *, dept_name=None, organization=None):
     """Send an escalation alert to ``recipients`` (User objects or addresses)."""
     if not items:
         return 0
@@ -280,10 +281,11 @@ def send_escalation_email(recipients, items, *, dept_name=None):
         addresses,
         html_body=render_html(heading, intro, items, cta_url='/notifications/',
                               cta_label='Open GRC Nexus'),
+        organization=organization,
     )
 
 
-def send_board_report_email(recipients, pdf_bytes, *, report_data, period_label, filename):
+def send_board_report_email(recipients, pdf_bytes, *, report_data, period_label, filename, organization=None):
     """Email the monthly executive board report pack with the PDF attached."""
     addresses = list(dict.fromkeys([r.strip() for r in (recipients or []) if r and r.strip()]))
     if not addresses or not pdf_bytes:
@@ -362,4 +364,5 @@ def send_board_report_email(recipients, pdf_bytes, *, report_data, period_label,
         html_body=render_html(heading, intro, items, cta_url='/reports/executive/',
                               cta_label='Open Executive Report'),
         attachments=[(filename, pdf_bytes, 'application/pdf')],
+        organization=organization,
     )

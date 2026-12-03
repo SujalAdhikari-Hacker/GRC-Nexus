@@ -36,24 +36,24 @@ IMMEDIATE_KINDS = {
 }
 
 
-def get_email_settings():
-    """The singleton row, or ``None`` before migrations have run."""
+def get_email_settings(organization=None):
+    """The organization (or platform fallback) EmailSettings row, or ``None``."""
     try:
         from .settings_model import EmailSettings
-        return EmailSettings.get_solo()
+        return EmailSettings.get_solo(organization=organization)
     except Exception:  # database not ready, or table missing during migrate
         logger.debug('Email settings are not available yet', exc_info=True)
         return None
 
 
-def smtp_is_configured():
-    cfg = get_email_settings()
+def smtp_is_configured(organization=None):
+    cfg = get_email_settings(organization=organization)
     return bool(cfg and cfg.is_enabled and cfg.host)
 
 
-def build_connection(fail_silently=False):
+def build_connection(fail_silently=False, organization=None):
     """Return a Django email backend for the current configuration."""
-    cfg = get_email_settings()
+    cfg = get_email_settings(organization=organization)
     if cfg and cfg.is_enabled and cfg.host:
         return get_connection(
             backend='django.core.mail.backends.smtp.EmailBackend',
@@ -71,17 +71,17 @@ def build_connection(fail_silently=False):
     )
 
 
-def from_header():
+def from_header(organization=None):
     """The From: value for outbound mail."""
-    cfg = get_email_settings()
+    cfg = get_email_settings(organization=organization)
     if cfg and cfg.is_enabled and cfg.from_email:
         return cfg.from_header
     return settings.DEFAULT_FROM_EMAIL
 
 
-def describe():
+def describe(organization=None):
     """Human-readable current delivery mode, shown in the settings UI."""
-    cfg = get_email_settings()
+    cfg = get_email_settings(organization=organization)
     if cfg and cfg.is_enabled and cfg.host:
         return f'SMTP {cfg.host}:{cfg.port} ({cfg.get_security_display()})'
     backend = settings.EMAIL_BACKEND
@@ -90,11 +90,11 @@ def describe():
     return f'Fallback backend: {backend}'
 
 
-def describe_for_user(user):
+def describe_for_user(user, organization=None):
     """Return delivery mode summary without exposing internal SMTP host/port to non-org-admins."""
     if getattr(user, 'is_org_admin', False):
-        return describe()
-    cfg = get_email_settings()
+        return describe(organization=organization)
+    cfg = get_email_settings(organization=organization)
     if cfg and cfg.is_enabled and cfg.host:
         return f'Outbound SMTP email configured ({cfg.get_security_display()})'
     backend = settings.EMAIL_BACKEND
@@ -168,7 +168,8 @@ def send_notification_email(notification):
     Returns the number delivered. Never raises: a broken relay must not break
     the save that created the notification.
     """
-    cfg = get_email_settings()
+    org = notification.organization or getattr(notification.owner_dept, 'organization', None)
+    cfg = get_email_settings(organization=org)
     if not cfg or not cfg.is_enabled or not cfg.notify_on_new:
         return 0
     if notification.kind not in IMMEDIATE_KINDS:
@@ -204,6 +205,7 @@ def send_notification_email(notification):
             addresses,
             html_body=render_html(heading, intro, items, cta_url='/notifications/',
                                   cta_label='View notification'),
+            organization=org,
         )
     except Exception:  # pragma: no cover - defensive
         logger.exception('Notification email failed for %s', notification.pk)
@@ -230,7 +232,8 @@ def send_announcement_email(notification):
     ``notify_on_new`` master switch is not consulted — only whether SMTP is
     enabled and whether each person still wants email at all.
     """
-    cfg = get_email_settings()
+    org = notification.organization or getattr(notification.owner_dept, 'organization', None)
+    cfg = get_email_settings(organization=org)
     if not cfg or not cfg.is_enabled or not cfg.host:
         return 0
 
@@ -273,6 +276,7 @@ def send_announcement_email(notification):
                 cta_url='/notifications/',
                 cta_label='View notification',
             ),
+            organization=org,
         )
     except Exception:  # pragma: no cover - defensive
         logger.exception('Announcement email failed for %s', notification.pk)
@@ -292,7 +296,7 @@ def schedule_announcement_email(notification):
     transaction.on_commit(_send)
 
 
-def send_test_message(recipient):
+def send_test_message(recipient, organization=None):
     """Send a sample message through the current configuration."""
     from .emails import render_html, render_text, send_email
 
@@ -312,4 +316,5 @@ def send_test_message(recipient):
         render_text(heading, intro, items),
         [recipient],
         html_body=render_html(heading, intro, items),
+        organization=organization,
     )

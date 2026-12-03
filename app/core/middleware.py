@@ -183,8 +183,11 @@ class WorkspaceGateMiddleware:
     )
 
     _SUPERADMIN_EXACT_ALLOWED = frozenset({
+        '/admin',
         '/settings/',
         '/settings/theme/',
+        '/settings/sign-out-all/',
+        '/admin-ui/service-runs/',
         '/favicon.ico',
     })
 

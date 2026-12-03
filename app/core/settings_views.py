@@ -53,7 +53,7 @@ def settings_view(request):
         'today_preview': timezone.localdate(),
         'user_timezone': timezone.get_current_timezone(),
         'server_timezone': timezone.get_default_timezone(),
-        'email_status': describe_for_user(request.user),
+        'email_status': describe_for_user(request.user, organization=active_org),
         'org_profile': OrganisationProfile.get(organization=active_org) if is_org_admin else None,
         'session_idle_minutes': idle_secs // 60,
         'session_absolute_hours': abs_secs // 3600,

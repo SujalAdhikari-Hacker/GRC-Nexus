@@ -112,16 +112,16 @@ class ServiceRunPageTests(TestCase):
             service='sweep_nis2_deadlines', status='ok', counts={'scanned': 4},
         )
 
-    def test_an_org_admin_sees_the_runs_and_their_counts(self):
-        self.client.force_login(self.org_admin)
+    def test_a_superadmin_sees_the_runs_and_their_counts(self):
+        self.client.force_login(self.superuser)
         response = self.client.get(reverse('core:service_runs'))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'sweep_nis2_deadlines')
         self.assertContains(response, 'scanned=4')
 
-    def test_non_org_admins_are_refused(self):
-        for actor in (self.hod, self.superuser):
+    def test_non_superadmins_are_refused(self):
+        for actor in (self.hod, self.org_admin):
             self.client.force_login(actor)
             self.assertEqual(
                 self.client.get(reverse('core:service_runs')).status_code, 403
@@ -134,7 +134,7 @@ class ServiceRunPageTests(TestCase):
 
     def test_the_status_filter_hides_other_runs(self):
         ServiceRun.objects.create(service='send_email_digest', status='failed')
-        self.client.force_login(self.org_admin)
+        self.client.force_login(self.superuser)
 
         response = self.client.get(reverse('core:service_runs'), {'status': 'failed'})
 

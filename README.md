@@ -14,7 +14,7 @@
 [![Docker](https://img.shields.io/badge/docker--compose-db%20%7C%20ai%20%7C%20web-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![AI Engine](https://img.shields.io/badge/AI%20Co--Pilot-Hybrid%20RAG%20(1043%20chunks)-7C3AED)](ai_engine/)
 [![Release](https://img.shields.io/badge/release-v4.1.0-00A8E8)](https://github.com/SujalAdhikari-Hacker/GRC-Nexus/releases/tag/v4.1.0)
-[![Tests](https://img.shields.io/badge/tests-613%20passing-brightgreen)](#testing)
+[![Tests](https://img.shields.io/badge/tests-615%20passing-brightgreen)](#testing)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 <br>
@@ -115,10 +115,10 @@ GRC-Nexus/
 
 ### 1. Multi-Tenancy, RBAC & Two-Stage Audit Workflow
 - **Five-Tier Role Model:**
-  - `SUPERADMIN`: Restricted strictly to Global Django Base (`/admin/`, registering only `Organization`, `OrganizationMember`, and `User`) and the Platform Overview (`/platform/`) solely to create/manage `Organization`s and their `ORG_ADMIN` accounts—zero access to tenant GRC data, modules, or `/org-admin/db/`.
-  - `LEAD_AUDITOR`: Multi-company portfolio (`/portfolio/`), framework assignment inside assigned client orgs, and **final sign-off** across audits, evidence, findings, and policies (zero platform/org admin privileges).
+  - `SUPERADMIN`: Restricted strictly to Global Django Base (`/admin/`, dedicated `PlatformAdminSite` registering only `Organization`, `OrganizationMember`, `User`, and read-only `ServiceRun`), `/admin-ui/service-runs/`, global framework catalog maintenance, and `/platform/` solely to create/manage `Organization`s and their `ORG_ADMIN` accounts—zero access to tenant GRC data, client workspaces, or `/org-admin/db/`.
+  - `LEAD_AUDITOR`: Multi-company portfolio (`/portfolio/`), audit execution and **final sign-off** across audits, evidence, findings, and policies inside assigned client organizations (zero platform/org admin privileges).
   - `AUDIT_ASSISTANT`: Scoped strictly to assigned client organizations; conducts preliminary evidence verification, comments on threads (`ReviewComment`), and submits work for Lead Auditor sign-off.
-  - `ORG_ADMIN`: Locked to a single organization; holds **exclusive tenant admin privileges**—manages organization users (Compliance Officers, Audit Assistants, Lead Auditors), departments, roles, SMTP/board report settings, org-scoped forensic `/history/`, framework/CVE/ATT&CK/KB triggers, and the **isolated Organization Django Base (`/org-admin/db/`)** for org-specific **Vendors** and **Categories**, with zero access to `/admin/` or other companies.
+  - `ORG_ADMIN`: Locked to a single organization; holds **exclusive tenant admin privileges**—assigns compliance frameworks to their organization (`/organizations/<pk>/frameworks/`), manages organization users, departments, roles, per-organization SMTP/board report settings, org-scoped forensic `/history/`, CVE/ATT&CK/KB syncs, and the **isolated Organization Django Base (`/org-admin/db/`)** exposing 7 tenant catalog/admin models (`User`, `Department`, `OrganisationProfile`, `Vendor`, `AssetCategory`, `RiskCategory`, `PolicyCategory`), with zero access to `/admin/`, global framework edits, or other companies.
   - `COMPLIANCE_OFFICER`: Locked to one organization, lands directly in the Client Compliance Portal (`/`), uploads evidence, submits policies, marks items `ready_for_review`, and remediates assigned findings.
 - **Two-Layer Workspace Gate (`WorkspaceGateMiddleware`):** Prevents cross-client contamination by forcing multi-org users through the Organization Hub before unlocking client GRC modules, with a topbar quick-switcher and `← All Organizations` exit action.
 
@@ -156,7 +156,7 @@ GRC-Nexus/
 - **Tenant-Safe Live Context, Persistent Chat & Offline Operation:** Persists per-user, per-organization chat history (`AIChatMessage` protected by PostgreSQL RLS), feeds unread tenant notifications and live posture into role-scoped prompts (`context_builder.py`), supports deterministic **CIA × Likelihood** scoring + **role-gated 1-click workspace actions & Risk Register staging**, restricts KB re-indexing to Organization Admins, works **100% offline** via its grounded RAG synthesizer + pre-cached local ML models, and optionally upgrades generation via Ollama (`qwen2.5:7b`), `OPENAI_API_KEY`, `GROQ_API_KEY`, or `GEMINI_API_KEY`.
 
 ### 6. Platform Operations & Reporting
-- **Executive, Audit & Monthly Board PDFs:** Watermarked WeasyPrint PDF packs (`send_board_report`, plus per-audit and register Excel/CSV/PDF exports with CSV-formula injection neutralization).
+- **Executive, Audit & Monthly Board PDFs:** Watermarked WeasyPrint PDF packs (`send_board_report` iterates every active organization by default or targets one via `--org-id <id>`, plus per-audit and register Excel/CSV/PDF exports with CSV-formula injection neutralization).
 - **Round-Trip Data Exchange (`/data-exchange/`):** Export Excel (`.xlsx`) templates with live database-synced dropdown menus and cell validation or `.csv` files, edit offline (ID to update, blank ID to add), and re-import row-by-row with validation feedback.
 - **Command Palette (`Ctrl/⌘ + K`), Saved Views, Bulk Actions, Announcements & Notifications:** Full keyboard search (`RSK-XXXX`, `AST-XXXX`, `INC-YYYY-NNNN`, `AuditFinding`, CVEs, Threat Actors), UI-encrypted SMTP configuration, and `Daily`/`Weekly` email digests.
 
@@ -211,8 +211,8 @@ docker compose exec web python manage.py createsuperuser
 | AI Co-Pilot Workspace | <http://localhost:8000/ai/> |
 | Multi-Scanner Import | <http://localhost:8000/vulnerabilities/import/> |
 | 2FA Enrollment | <http://localhost:8000/mfa/setup/> |
-| Organization Django Base (Org Admin only) | <http://localhost:8000/org-admin/db/> |
-| Django Admin (Superadmin — Org & Org Admin Provisioning only) | <http://localhost:8000/admin/> |
+| Organization Django Base (Org Admin only — 7 org catalog/admin models) | <http://localhost:8000/org-admin/db/> |
+| Django Admin (Superadmin — `PlatformAdminSite`: Orgs, Org Admins, `ServiceRun`) | <http://localhost:8000/admin/> |
 
 > Set `DEMO_PASSWORD` in `.env` before running `seed_demo`, or use the one-time password printed at completion. Seeded users must rotate passwords at first login.
 
@@ -275,13 +275,13 @@ GRC Nexus applies defense-in-depth across database, transport, authentication, a
 docker compose exec web python manage.py check
 docker compose exec web python manage.py makemigrations --check --dry-run
 docker compose exec web python manage.py test --noinput
-# Ran 613 tests - OK
+# Ran 615 tests - OK
 
 python scripts/scan_secrets.py
 # No high-confidence secrets found in git-tracked files.
 ```
 
-The `613`-test suite covers:
+The `615`-test suite covers:
 - Multi-tenant RLS isolation, 5-tier RBAC boundaries, isolated `/org-admin/db/` catalogs, and two-layer workspace routing (`core/test_updates_and_workspace.py`, `core/test_multitenancy.py`, `core/test_rls*`)
 - OWASP 2025 security controls, CSP/headers, SSRF/CSRF/XSS, input validation, upload magic-bytes, and HMAC webhooks (`core/test_security.py`, `core/test_e2e_security_qa.py`)
 - Universal 2FA enrollment, recovery backup codes, and self/admin removal (`core/test_mfa.py`)
@@ -304,7 +304,7 @@ GRC Nexus follows [Semantic Versioning](https://semver.org/):
 ## Roadmap
 
 ### Post-`v4.1.0` Improvements (`main`)
-- [x] **5-Tier RBAC (`ORG_ADMIN`) & Isolated Organization Django Base (`/org-admin/db/`):** Superadmin-provisioned per-company administrators with strict org-scoped `Vendor`, `AssetCategory`, `RiskCategory`, and `PolicyCategory` catalogs
+- [x] **5-Tier RBAC (`ORG_ADMIN`) & Isolated Organization Django Base (`/org-admin/db/`):** Superadmin-provisioned per-company administrators with strict org-scoped `Vendor`, `AssetCategory`, `RiskCategory`, `PolicyCategory`, `Department`, `OrganisationProfile`, `User`, and per-org `EmailSettings` (with global `Framework` catalog and `ServiceRun` kept strictly platform-only)
 - [x] **Persistent Per-User AI Chat & Role-Scoped Actions:** RLS-protected `AIChatMessage` history, unread tenant notification triage in AI context, Ollama `qwen2.5:7b` support, and role-enforced workspace mutations
 - [x] **Live Database-Synced Excel Dropdowns (`/data-exchange/`):** Workbook-level dropdown validation for tenant users, departments, categories, and choices
 
@@ -312,7 +312,7 @@ GRC Nexus follows [Semantic Versioning](https://semver.org/):
 - [x] **Dockerized Hybrid-RAG AI Co-Pilot (`/ai/`):** Dedicated `ai` container (`1043` chunks across 9 frameworks), tenant-scoped GRC context, CIA × Likelihood calculator, and 1-click Risk Register staging
 - [x] **Multi-Scanner Ingestion & Auto-GRC Correlation (`/vulnerabilities/import/`):** Automated `Nmap`, `OpenVAS`, `Nessus`, and `OWASP ZAP` correlation into Assets, Findings, Risks, Compliance, and Tickets
 - [x] **Universal 2FA Opt-In & Removal (`/mfa/setup/`):** Pure-Python offline SVG QR enrollment, backup codes, and self/admin 2FA removal across all roles
-- [x] **E2E Integration, Functional & OWASP 2025 Test Suite (`613` passing on `main`)** + sensitive cache header middleware hardening
+- [x] **E2E Integration, Functional & OWASP 2025 Test Suite (`615` passing on `main`)** + sensitive cache header middleware hardening
 
 ### Shipped in `v3.3.0` – `v4.0.0`
 - [x] Multi-tenant B2B architecture (`Organization`, 4-tier RBAC, PostgreSQL `FORCE RLS`, two-layer workspace gate, forensic `/history/`, GitHub Releases updater)

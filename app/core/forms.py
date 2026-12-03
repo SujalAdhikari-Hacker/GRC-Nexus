@@ -9,12 +9,9 @@ from .tenancy import (
 )
 
 
-def _scope_department_field(field, active_org, current_pk=None):
+def _scope_department_field(field, active_org):
     if active_org is not None:
-        qs = organization_departments_queryset(active_org)
-        if current_pk:
-            qs = qs | Department.objects.filter(pk=current_pk)
-        field.queryset = qs.distinct().order_by('name')
+        field.queryset = organization_departments_queryset(active_org).order_by('name')
     else:
         field.queryset = field.queryset.select_related('organization').order_by('organization__name', 'name')
 
@@ -67,6 +64,13 @@ class CustomUserChangeForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self._actor = user
         self._organization = resolve_user_active_organization(user, organization=organization)
+        self._has_other_orgs = bool(
+            getattr(self.instance, 'pk', None)
+            and self._organization is not None
+            and self.instance.organization_memberships.exclude(
+                organization=self._organization
+            ).exists()
+        )
         if 'role' in self.fields:
             self.fields['role'].choices = [
                 (User.ROLE_COMPLIANCE_OFFICER, 'Compliance Officer'),
@@ -74,9 +78,37 @@ class CustomUserChangeForm(forms.ModelForm):
                 (User.ROLE_LEAD_AUDITOR, 'Lead Auditor'),
                 (User.ROLE_AUDIT_ASSISTANT, 'Audit Assistant'),
             ]
+            if self._has_other_orgs:
+                self.fields['role'].disabled = True
         if 'department' in self.fields:
-            cur_dept = getattr(self.instance, 'department_id', None)
-            _scope_department_field(self.fields['department'], self._organization, current_pk=cur_dept)
+            _scope_department_field(self.fields['department'], self._organization)
+            if self._has_other_orgs:
+                self.fields['department'].disabled = True
+        if self._has_other_orgs:
+            for fname in ('is_active', 'account_status'):
+                if fname in self.fields:
+                    self.fields[fname].disabled = True
+
+    def clean_role(self):
+        role = self.cleaned_data.get('role')
+        if (
+            self._has_other_orgs
+            and role in (User.ROLE_COMPLIANCE_OFFICER, User.ROLE_ORG_ADMIN)
+        ):
+            raise forms.ValidationError(
+                'Cannot change a multi-organization user to a single-organization role.'
+            )
+        return role
+
+    def clean(self):
+        cleaned = super().clean()
+        if self._has_other_orgs:
+            for fname in ('role', 'is_active', 'account_status', 'department'):
+                if fname in self.changed_data:
+                    raise forms.ValidationError(
+                        'Cannot modify global role, status, or department of a user shared with another organization.'
+                    )
+        return cleaned
 
     def save(self, commit=True):
         obj = super().save(commit=False)

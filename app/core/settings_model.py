@@ -143,13 +143,17 @@ class UserPreference(models.Model):
 
 
 class EmailSettings(models.Model):
-    """Organisation-wide outbound SMTP configuration.
+    """Per-organization outbound SMTP configuration.
 
-    A single row (pk=1). When ``is_enabled`` is false the project falls back to
-    the backend in ``settings.EMAIL_BACKEND`` — the console backend by default,
-    which writes messages to the server log. The SMTP password is stored
-    encrypted (see ``core.crypto``); the UI never echoes it back.
+    Each client organization stores its own SMTP relay row; when ``is_enabled``
+    is false the project falls back to Django's ``EMAIL_BACKEND``. The SMTP
+    password is stored encrypted (see ``core.crypto``); the UI never echoes it.
     """
+
+    organization = models.OneToOneField(
+        'core.Organization', null=True, blank=True,
+        on_delete=models.CASCADE, related_name='email_settings',
+    )
 
     SECURITY_CHOICES = [
         ('none', 'None — plain SMTP (local relay)'),
@@ -212,14 +216,39 @@ class EmailSettings(models.Model):
 
     def __str__(self):
         state = 'enabled' if self.is_enabled else 'disabled'
-        return f'SMTP {self.host}:{self.port} ({state})'
+        scope = f' [{self.organization.name}]' if self.organization_id else ''
+        return f'SMTP {self.host}:{self.port} ({state}){scope}'
 
     def save(self, *args, **kwargs):
-        self.pk = 1
+        if not self.organization_id:
+            self.pk = 1
         super().save(*args, **kwargs)
 
     @classmethod
-    def get_solo(cls):
+    def get_solo(cls, organization=None):
+        from django.db import IntegrityError, connection, transaction
+        from .rls import rls_bypass_for_id_generation
+
+        if organization is None:
+            from .tenancy import get_current_organization
+            organization = get_current_organization()
+        if organization is not None:
+            existing = cls.objects.filter(organization=organization).first()
+            if existing is not None:
+                return existing
+            try:
+                with transaction.atomic(), rls_bypass_for_id_generation():
+                    if connection.vendor == 'postgresql':
+                        with connection.cursor() as cursor:
+                            cursor.execute(
+                                "SELECT setval("
+                                "pg_get_serial_sequence('core_emailsettings', 'id'), "
+                                "COALESCE((SELECT MAX(id) FROM core_emailsettings), 1), true)"
+                            )
+                    obj, _ = cls.objects.get_or_create(organization=organization)
+                    return obj
+            except IntegrityError:
+                return cls.objects.get(organization=organization)
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
 

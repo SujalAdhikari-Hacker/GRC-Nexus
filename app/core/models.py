@@ -428,6 +428,7 @@ class OrganisationProfile(models.Model):
     @classmethod
     def get(cls, organization=None):
         from django.db import IntegrityError, connection, transaction
+        from .rls import rls_bypass_for_id_generation
 
         if organization is None:
             from .tenancy import get_current_organization
@@ -437,7 +438,7 @@ class OrganisationProfile(models.Model):
             if existing is not None:
                 return existing
             try:
-                with transaction.atomic():
+                with transaction.atomic(), rls_bypass_for_id_generation():
                     if connection.vendor == 'postgresql':
                         with connection.cursor() as cursor:
                             cursor.execute(

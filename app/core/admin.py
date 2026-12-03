@@ -4,13 +4,23 @@ from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.forms import UserCreationForm
 from django.db.models import Q
 
-from .models import Organization, OrganizationMember, User
+from .models import Organization, OrganizationMember, ServiceRun, User
 from .tenancy import sync_user_organization_membership
 
 
-admin.site.site_header = 'GRC Nexus — Platform Admin (Django Base)'
-admin.site.site_title = 'GRC Nexus Platform Admin'
-admin.site.index_title = 'Organization & Organization Admin Provisioning'
+class PlatformAdminSite(admin.AdminSite):
+    """Dedicated Platform Django Base (/admin/) for Superadmins only."""
+
+    site_header = 'GRC Nexus — Platform Admin (Django Base)'
+    site_title = 'GRC Nexus Platform Admin'
+    index_title = 'Organization, Organization Admin & Platform Operations'
+
+    def has_permission(self, request):
+        user = getattr(request, 'user', None)
+        return bool(user is not None and user.is_active and user.is_superuser)
+
+
+platform_admin_site = PlatformAdminSite(name='admin')
 
 
 class _PlatformOrgAdminMemberInline(admin.TabularInline):
@@ -36,7 +46,7 @@ class _PlatformOrgAdminMemberInline(admin.TabularInline):
         return super().formfield_for_choice_field(db_field, request, **kwargs)
 
 
-@admin.register(Organization)
+@admin.register(Organization, site=platform_admin_site)
 class OrganizationAdmin(admin.ModelAdmin):
     """Superadmin manages only tenant Organizations and assigns their Org Admins."""
 
@@ -58,12 +68,16 @@ class OrganizationAdmin(admin.ModelAdmin):
         org = form.instance
         default_dept = org.get_default_department()
         for inst in instances:
+            if inst.user_id and (inst.user.is_superuser or inst.user.role == User.ROLE_SUPERADMIN):
+                continue
             inst.organization = org
             inst.role_in_org = User.ROLE_ORG_ADMIN
             inst.invited_by = request.user
             inst.save()
             if inst.user_id:
                 u = inst.user
+                if u.is_superuser or u.role == User.ROLE_SUPERADMIN:
+                    continue
                 u.role = User.ROLE_ORG_ADMIN
                 u.is_hod = True
                 u.is_staff = False
@@ -74,7 +88,7 @@ class OrganizationAdmin(admin.ModelAdmin):
         formset.save_m2m()
 
 
-@admin.register(OrganizationMember)
+@admin.register(OrganizationMember, site=platform_admin_site)
 class OrganizationMemberAdmin(admin.ModelAdmin):
     """Allow Superadmin to view/add Organization Admin links to Organizations."""
 
@@ -99,18 +113,21 @@ class OrganizationMemberAdmin(admin.ModelAdmin):
         return super().formfield_for_choice_field(db_field, request, **kwargs)
 
     def save_model(self, request, obj, form, change):
+        if obj.user_id and (obj.user.is_superuser or obj.user.role == User.ROLE_SUPERADMIN):
+            return
         obj.role_in_org = User.ROLE_ORG_ADMIN
         obj.invited_by = request.user
         super().save_model(request, obj, form, change)
         if obj.user_id and obj.organization_id:
             default_dept = obj.organization.get_default_department()
             u = obj.user
-            u.role = User.ROLE_ORG_ADMIN
-            u.is_hod = True
-            u.is_staff = False
-            u.is_superuser = False
-            u.department = default_dept
-            u.save(update_fields=['role', 'is_hod', 'is_staff', 'is_superuser', 'department'])
+            if not (u.is_superuser or u.role == User.ROLE_SUPERADMIN):
+                u.role = User.ROLE_ORG_ADMIN
+                u.is_hod = True
+                u.is_staff = False
+                u.is_superuser = False
+                u.department = default_dept
+                u.save(update_fields=['role', 'is_hod', 'is_staff', 'is_superuser', 'department'])
 
 
 class _PlatformUserAddForm(UserCreationForm):
@@ -150,7 +167,7 @@ class _PlatformUserChangeForm(forms.ModelForm):
                 self.fields['organization'].initial = inst.department.organization_id
 
 
-@admin.register(User)
+@admin.register(User, site=platform_admin_site)
 class CustomUserAdmin(UserAdmin):
     """Superadmin manages ONLY Organization Admin accounts (and self) in Django Base."""
 
@@ -216,3 +233,22 @@ class CustomUserAdmin(UserAdmin):
         super().save_model(request, obj, form, change)
         if org is not None and not obj.is_superadmin:
             sync_user_organization_membership(obj, org=org, invited_by=request.user)
+
+
+@admin.register(ServiceRun, site=platform_admin_site)
+class ServiceRunAdmin(admin.ModelAdmin):
+    """Read-only scheduled job execution log for platform operators."""
+
+    list_display = ('service', 'status', 'started_at', 'finished_at', 'duration_seconds')
+    list_filter = ('service', 'status')
+    search_fields = ('service', 'message')
+    readonly_fields = ('service', 'status', 'started_at', 'finished_at', 'duration_seconds', 'counts', 'message')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

@@ -209,3 +209,46 @@ class TwoFactorAllRolesTests(TestCase):
                 object_id=str(self.compliance_officer.pk),
             ).exists()
         )
+
+    def test_org_admin_cannot_select_mfa_secrets_directly_under_rls(self):
+        from django.db import connection
+        from core.middleware import RLSMiddleware
+
+        UserMFA.objects.create(
+            user=self.compliance_officer,
+            secret='JBSWY3DPEHPK3PXP',
+            enabled=True,
+        )
+        org_admin = User.objects.create_user(
+            username='mfa_rls_org_admin',
+            email='mfa_rls@example.com',
+            password=self.password,
+            role=User.ROLE_ORG_ADMIN,
+            department=self.dept,
+            is_hod=True,
+        )
+        OrganizationMember.objects.create(
+            user=org_admin,
+            organization=self.org,
+            role_in_org=User.ROLE_ORG_ADMIN,
+        )
+        if connection.vendor != 'postgresql':
+            return
+        RLSMiddleware._set_context(
+            'off', str(self.dept.pk), str(org_admin.pk), 'on', str(self.org.pk), 'on',
+        )
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'SELECT secret FROM core_usermfa WHERE user_id = %s',
+                    [self.compliance_officer.pk],
+                )
+                self.assertEqual(cursor.fetchall(), [])
+                cursor.execute(
+                    'SELECT user_id, enabled FROM grc_org_mfa_status(%s)',
+                    [self.org.pk],
+                )
+                rows = cursor.fetchall()
+                self.assertEqual(rows, [(self.compliance_officer.pk, True)])
+        finally:
+            RLSMiddleware._set_context('on', '', '', 'off', '', 'off')

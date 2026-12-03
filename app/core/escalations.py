@@ -471,7 +471,15 @@ def run_escalations(*, dry_run=False, send_emails=True):
         user = entries[0][0]
         items = [esc.as_item() for _u, esc in entries]
         dept_name = next((esc.dept.name for _u, esc in entries if esc.dept), None)
-        if send_escalation_email([user], items, dept_name=dept_name):
+        org = next(
+            (
+                getattr(esc.dept, 'organization', None) or getattr(esc.ref, 'organization', None)
+                for _u, esc in entries
+                if esc.dept or esc.ref
+            ),
+            None,
+        )
+        if send_escalation_email([user], items, dept_name=dept_name, organization=org):
             recipients.add(user_pk)
         summary['emailed'] += len(items)
 

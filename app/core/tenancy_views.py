@@ -118,17 +118,6 @@ class PlatformOrgAdminForm(forms.Form):
         return pw
 
 
-class PlatformLeadAuditorForm(forms.Form):
-    """Legacy form retained only to avoid import breakage (creation disabled)."""
-    username = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
-    email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={'class': 'form-control form-control-sm'}))
-    first_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
-    last_name = forms.CharField(max_length=150, required=False, widget=forms.TextInput(attrs={'class': 'form-control form-control-sm'}))
-    password = forms.CharField(
-        widget=forms.PasswordInput(attrs={'class': 'form-control form-control-sm', 'autocomplete': 'new-password'}),
-    )
-
-
 def _build_org_card_metrics(org: Organization) -> dict:
     """Compute real-time compliance %, audits, pending evidence, and risk counts for an org."""
     frameworks = list(org.assigned_frameworks.all())
@@ -339,20 +328,9 @@ class OrganizationMembersView(OrgAdminOnlyMixin, TemplateView):
         memberships = self.org.memberships.select_related('user', 'invited_by').order_by(
             'role_in_org', 'user__username'
         )
-        existing_ids = set(memberships.values_list('user_id', flat=True))
-        available_auditors = (
-            real_users()
-            .filter(
-                is_active=True,
-                role__in=(User.ROLE_AUDIT_ASSISTANT, User.ROLE_LEAD_AUDITOR),
-            )
-            .exclude(pk__in=existing_ids)
-            .order_by('username')
-        )
         ctx.update({
             'org': self.org,
             'memberships': memberships,
-            'available_auditors': available_auditors,
             'invite_form': kwargs.get('invite_form') or InviteNewOrgUserForm(),
         })
         return ctx
@@ -361,15 +339,28 @@ class OrganizationMembersView(OrgAdminOnlyMixin, TemplateView):
         action = request.POST.get('action', '')
         default_dept = self.org.get_default_department()
 
-        if action == 'assign_existing':
-            uid = positive_int(request.POST.get('user_id'), 'user_id')
-            target = get_object_or_404(
-                real_users().filter(
+        if action == 'invite_existing':
+            uname = (request.POST.get('username') or '').strip()
+            email = (request.POST.get('email') or '').strip()
+            target = (
+                real_users()
+                .filter(
                     is_active=True,
                     role__in=(User.ROLE_AUDIT_ASSISTANT, User.ROLE_LEAD_AUDITOR),
-                ),
-                pk=uid,
+                    username__iexact=uname,
+                    email__iexact=email,
+                )
+                .exclude(organization_memberships__organization=self.org)
+                .first()
+                if (uname and email)
+                else None
             )
+            if target is None:
+                messages.error(
+                    request,
+                    'No matching active auditor account was found for that username and email.',
+                )
+                return redirect('core:org_members', pk=self.org.pk)
             OrganizationMember.objects.get_or_create(
                 user=target,
                 organization=self.org,
@@ -537,16 +528,6 @@ class PlatformAdminDashboardView(SuperadminOnlyMixin, TemplateView):
             'org_admin_count': len(org_admins),
         })
         return ctx
-
-
-@login_required
-@require_POST
-def platform_create_lead_auditor(request):
-    """Disabled: Superadmins only create Organizations and Organization Admins."""
-    raise PermissionDenied(
-        'Platform Superadmins can only create Organizations and Organization Admins. '
-        'Organization Admins manage Lead Auditors within each organization.'
-    )
 
 
 @login_required

@@ -259,8 +259,14 @@ def sync_user_organization_membership(user, *, org=None, invited_by=None) -> Non
         )
         else User.ROLE_COMPLIANCE_OFFICER
     )
-    if getattr(user, 'is_compliance_officer', False) or getattr(user, 'is_org_admin', False):
-        OrganizationMember.objects.filter(user=user).exclude(organization=target_org).delete()
+    if getattr(user, 'is_compliance_officer', False) or getattr(user, 'is_org_admin', False) or role_in_org in (User.ROLE_COMPLIANCE_OFFICER, User.ROLE_ORG_ADMIN):
+        other_memberships = OrganizationMember.objects.filter(user=user).exclude(organization=target_org)
+        if other_memberships.exists():
+            from django.core.exceptions import ValidationError
+            raise ValidationError(
+                'A single-organization member (Organization Admin or Compliance Officer) '
+                'cannot belong to multiple organizations.'
+            )
 
     member, created = OrganizationMember.objects.get_or_create(
         user=user,

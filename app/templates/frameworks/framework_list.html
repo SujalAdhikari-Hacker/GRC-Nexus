@@ -4,7 +4,7 @@
 {% block breadcrumb %}<h1 class="h5 mb-0">Framework Coverage</h1>{% endblock %}
 
 {% block content %}
-{% if is_org_admin %}
+{% if is_superadmin %}
 <div class="d-flex justify-content-end mb-3">
     <a href="{% url 'frameworks:create' %}" class="btn btn-sm btn-dark">
         <i class="bi bi-plus-lg"></i> New framework

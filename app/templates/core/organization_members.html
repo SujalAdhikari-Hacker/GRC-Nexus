@@ -74,28 +74,29 @@
             </div>
         </div>
 
-        {% if available_auditors %}
         <div class="card mt-3">
-            <div class="card-header bg-white"><strong>Assign Existing Audit Assistant / Lead Auditor</strong></div>
+            <div class="card-header bg-white"><strong>Invite Existing External Auditor</strong></div>
             <div class="card-body">
+                <p class="small text-muted mb-2">
+                    Enter both the exact username and email of an existing Audit Assistant or Lead Auditor to grant access to {{ org.name }}.
+                </p>
                 <form method="post" class="row g-2 align-items-end">
                     {% csrf_token %}
-                    <input type="hidden" name="action" value="assign_existing">
-                    <div class="col-md-8">
-                        <label class="form-label small text-muted" for="id_existing_user">Select Auditor</label>
-                        <select id="id_existing_user" name="user_id" class="form-select form-select-sm" required>
-                            {% for a in available_auditors %}
-                                <option value="{{ a.pk }}">{{ a.username }} — {{ a.get_full_name|default:a.email }} ({{ a.role_label }})</option>
-                            {% endfor %}
-                        </select>
-                    </div>
+                    <input type="hidden" name="action" value="invite_existing">
                     <div class="col-md-4">
+                        <label class="form-label small text-muted" for="id_existing_username">Username</label>
+                        <input id="id_existing_username" type="text" name="username" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label small text-muted" for="id_existing_email">Work Email</label>
+                        <input id="id_existing_email" type="email" name="email" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="col-md-3">
                         <button type="submit" class="btn btn-sm btn-dark w-100">Assign to {{ org.name }}</button>
                     </div>
                 </form>
             </div>
         </div>
-        {% endif %}
     </div>
 
     <div class="col-lg-5">

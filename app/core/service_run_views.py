@@ -8,13 +8,13 @@ error text.
 from django.views.generic import ListView
 
 from .input_validation import choice
-from .mixins import OrgAdminOnlyMixin
+from .mixins import SuperadminOnlyMixin
 from .models import ServiceRun
 
 STATUS_CHOICES = ServiceRun.STATUS_CHOICES
 
 
-class ServiceRunListView(OrgAdminOnlyMixin, ListView):
+class ServiceRunListView(SuperadminOnlyMixin, ListView):
     model = ServiceRun
     template_name = 'core/service_run_list.html'
     context_object_name = 'runs'

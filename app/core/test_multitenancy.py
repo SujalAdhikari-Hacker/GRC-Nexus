@@ -331,10 +331,10 @@ class MultiTenantPlatformTests(TestCase):
 
         # Superadmin CANNOT create Lead Auditors, enter client workspaces, or open tenant GRC modules
         self.assertEqual(
-            self.client.post(reverse('core:platform_create_auditor'), {
+            self.client.post('/platform/auditors/new/', {
                 'username': 'blocked_lead', 'password': self.pw,
             }).status_code,
-            403,
+            404,
         )
         self.assertEqual(
             self.client.post(reverse('core:platform_auditor_action', args=[self.lead_auditor.pk]), {'action': 'suspend'}).status_code,
@@ -352,11 +352,15 @@ class MultiTenantPlatformTests(TestCase):
         ):
             self.assertEqual(self.client.get(blocked_url).status_code, 403, blocked_url)
 
-        # Global Django Base (/admin/) exposes ONLY Organization, OrganizationMember, User (not tenant Asset/Risk/Vendor)
-        from django.contrib import admin as django_admin
+        # Superadmin CAN access /admin (redirect), /admin-ui/service-runs/, and /settings/sign-out-all/
+        self.assertEqual(self.client.get('/admin', follow=False).status_code, 301)
+        self.assertEqual(self.client.get(reverse('core:service_runs')).status_code, 200)
+
+        # Platform AdminSite (/admin/) exposes ONLY Organization, OrganizationMember, User, ServiceRun
+        from core.admin import platform_admin_site
         self.assertEqual(
-            {m.__name__ for m in django_admin.site._registry.keys()},
-            {'User', 'Organization', 'OrganizationMember'},
+            {m._meta.label_lower for m in platform_admin_site._registry.keys()},
+            {'core.organization', 'core.organizationmember', 'core.user', 'core.servicerun'},
         )
         self.assertEqual(self.client.get('/admin/').status_code, 200)
         self.assertEqual(self.client.get('/admin/core/organization/').status_code, 200)
@@ -737,18 +741,105 @@ class MultiTenantPlatformTests(TestCase):
         self.assertEqual(self.client.get('/org-admin/db/').status_code, 403)
 
         # Global /admin/ (Django Base for Superadmin) exposes ONLY Organization,
-        # OrganizationMember, and User (to add Organizations & Organization Admins).
-        from django.contrib import admin as django_admin
+        # OrganizationMember, User, and read-only ServiceRun.
+        from core.admin import platform_admin_site
+        from core.tenant_admin import tenant_admin_site
 
-        registered_models = set(django_admin.site._registry.keys())
         self.assertEqual(
-            {m._meta.label_lower for m in registered_models},
-            {'core.organization', 'core.organizationmember', 'core.user'},
+            {m._meta.label_lower for m in platform_admin_site._registry.keys()},
+            {'core.organization', 'core.organizationmember', 'core.user', 'core.servicerun'},
+        )
+        self.assertEqual(
+            {m._meta.label_lower for m in tenant_admin_site._registry.keys()},
+            {
+                'core.user', 'core.department', 'core.organisationprofile',
+                'vendors.vendor', 'assets.assetcategory',
+                'risks.riskcategory', 'policies.policycategory',
+            },
         )
         self.client.force_login(self.superadmin)
         self.assertEqual(self.client.get('/admin/').status_code, 200)
         self.assertEqual(self.client.get('/admin/vendors/vendor/').status_code, 404)
         self.assertEqual(self.client.get('/org-admin/db/').status_code, 403)
+
+        # Superadmin sign-out-all works (not 403)
+        self.assertEqual(self.client.post(reverse('core:sign_out_all_devices')).status_code, 302)
+        self.superadmin.refresh_from_db()
+        self.client.force_login(self.superadmin)
+
+        # Org Admin cannot access operational workflow tables in /org-admin/db/ (returns 404)
+        # or mutate global Framework / FrameworkControl catalog (returns 403)
+        self.client.force_login(admin_a)
+        self.assertEqual(self.client.get('/org-admin/db/audits/evidenceitem/').status_code, 404)
+        self.assertEqual(self.client.get('/org-admin/db/risks/risk/').status_code, 404)
+        self.assertEqual(self.client.get(reverse('frameworks:create')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('frameworks:update', args=[self.fw.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('frameworks:delete', args=[self.fw.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse('frameworks:control_create')).status_code, 403)
+
+        # ComplianceAssessment.framework uses on_delete=PROTECT
+        from datetime import date
+        from django.db.models import ProtectedError
+        from frameworks.models import ComplianceAssessment
+
+        ComplianceAssessment.objects.create(
+            framework=self.fw,
+            name='Alpha Protected Assessment',
+            owner_dept=self.dept_a,
+            organization=self.org_a,
+            assessment_date=date.today(),
+        )
+        with self.assertRaises(ProtectedError):
+            self.fw.delete()
+
+        # Cross-tenant auditor enumeration & shared-user hijack protections
+        ext_auditor = User.objects.create_user(
+            'secret_ext_lead', 'secret_ext@otherfirm.example', self.pw,
+            role=User.ROLE_LEAD_AUDITOR, is_hod=True,
+        )
+        OrganizationMember.objects.create(
+            user=ext_auditor, organization=self.org_b, role_in_org=User.ROLE_LEAD_AUDITOR,
+        )
+        members_page = self.client.get(reverse('core:org_members', args=[self.org_a.pk]))
+        self.assertEqual(members_page.status_code, 200)
+        self.assertNotContains(members_page, 'secret_ext_lead')
+
+        # Exact-match required to invite an existing external auditor
+        bad_inv = self.client.post(reverse('core:org_members', args=[self.org_a.pk]), {
+            'action': 'invite_existing',
+            'username': 'secret_ext_lead',
+            'email': 'wrong@otherfirm.example',
+        })
+        self.assertEqual(bad_inv.status_code, 302)
+        self.assertFalse(OrganizationMember.objects.filter(user=ext_auditor, organization=self.org_a).exists())
+
+        good_inv = self.client.post(reverse('core:org_members', args=[self.org_a.pk]), {
+            'action': 'invite_existing',
+            'username': 'secret_ext_lead',
+            'email': 'secret_ext@otherfirm.example',
+        })
+        self.assertEqual(good_inv.status_code, 302)
+        self.assertTrue(OrganizationMember.objects.filter(user=ext_auditor, organization=self.org_a).exists())
+
+        # Shared multi-org auditor cannot be hijacked/edited/reset by Org A's admin
+        self.assertEqual(self.client.get(reverse('core:user_update', args=[ext_auditor.pk])).status_code, 404)
+        self.assertEqual(self.client.post(reverse('core:user_revoke_sessions', args=[ext_auditor.pk])).status_code, 404)
+        self.assertEqual(
+            self.client.post(f'/org-admin/db/core/user/{ext_auditor.pk}/change/', {
+                'username': ext_auditor.username,
+                'role': User.ROLE_COMPLIANCE_OFFICER,
+            }).status_code,
+            403,
+        )
+
+        from core.forms import CustomUserChangeForm
+        ext_auditor.department = self.dept_b
+        ext_auditor.save(update_fields=['department'])
+        form_cross = CustomUserChangeForm(instance=ext_auditor, user=admin_a, organization=self.org_a)
+        self.assertNotIn(self.dept_b.pk, form_cross.fields['department'].queryset.values_list('pk', flat=True))
+        self.assertTrue(form_cross.fields['role'].disabled)
+
+        self.client.force_login(self.superadmin)
 
         # Superadmin can add an Organization and an Org Admin directly via /admin/
         add_org_resp = self.client.post('/admin/core/organization/add/', {

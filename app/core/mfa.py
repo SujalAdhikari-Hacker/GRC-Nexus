@@ -93,3 +93,71 @@ def build_qr_svg(uri):
     """Render an offline inline SVG QR code for an ``otpauth://`` URI."""
     from .qr import qr_svg
     return qr_svg(uri, box_px=4, quiet_modules=3, label='Two-factor authentication QR code')
+
+
+def get_org_mfa_status_map(org) -> dict[int, dict]:
+    """Return non-secret MFA status metadata (no secrets/backup codes) keyed by ``user_id``."""
+    if org is None or getattr(org, 'pk', None) is None:
+        return {}
+    from django.db import connection
+
+    if connection.vendor == 'postgresql':
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT user_id, enabled, confirmed_at, last_used_at FROM grc_org_mfa_status(%s)',
+                [org.pk],
+            )
+            return {
+                row[0]: {
+                    'user_id': row[0],
+                    'enabled': bool(row[1]),
+                    'confirmed_at': row[2],
+                    'last_used_at': row[3],
+                }
+                for row in cursor.fetchall()
+            }
+
+    from .models import OrganizationMember, UserMFA
+    from .tenancy import organization_user_ids
+
+    other_ids = set(OrganizationMember.objects.exclude(organization=org).values_list('user_id', flat=True))
+    allowed_ids = organization_user_ids(org) - other_ids
+    if not allowed_ids:
+        return {}
+    rows = UserMFA.objects.filter(
+        user_id__in=allowed_ids, user__is_superuser=False
+    ).values('user_id', 'enabled', 'confirmed_at', 'last_used_at')
+    return {
+        row['user_id']: {
+            'user_id': row['user_id'],
+            'enabled': bool(row['enabled']),
+            'confirmed_at': row['confirmed_at'],
+            'last_used_at': row['last_used_at'],
+        }
+        for row in rows
+    }
+
+
+def org_admin_delete_mfa(org, target_user) -> int:
+    """Safely remove a non-superuser exclusive org member's MFA row without granting SELECT on secrets."""
+    if org is None or target_user is None:
+        return 0
+    from django.db import connection
+
+    if connection.vendor == 'postgresql':
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT grc_org_admin_delete_mfa(%s, %s)',
+                [org.pk, target_user.pk],
+            )
+            row = cursor.fetchone()
+            return int(row[0] or 0) if row else 0
+
+    from .models import OrganizationMember, UserMFA
+
+    if getattr(target_user, 'is_superuser', False):
+        return 0
+    if OrganizationMember.objects.filter(user=target_user).exclude(organization=org).exists():
+        return 0
+    deleted_count, _ = UserMFA.objects.filter(user=target_user).delete()
+    return deleted_count

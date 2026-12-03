@@ -37,24 +37,32 @@
         {% if message %}{{ message }}
         {% else %}
         You don't have permission to view this page or record. Most often this means
-        it belongs to <strong>another department</strong> — GRC Nexus keeps each
+        it belongs to <strong>another department or organization</strong> — GRC Nexus keeps each
         department's risks, assets, policies and findings private to that department
-        (plus its HOD and superadmins).
+        (plus its HOD and Organization Admin).
         {% endif %}
     </p>
     {% if request_path %}
     <p class="error-path"><code>{{ request_path }}</code></p>
     {% endif %}
+    {% if not user.is_superadmin %}
     <p class="error-text small">
-        If you believe you should have access, ask the record's owner or a
-        superadmin to share it with you from the record's <em>Sharing</em> panel.
+        If you believe you should have access, ask the record's owner or your
+        Organization Admin to share it with you from the record's <em>Sharing</em> panel.
     </p>
+    {% endif %}
     <div class="error-actions">
-        <a href="{% url 'core:dashboard' %}" class="btn btn-dark">Back to dashboard</a>
-        <a href="{% url 'core:notifications' %}" class="btn btn-outline-secondary">Notifications</a>
-        <a href="{% url 'core:help' %}" class="btn btn-outline-secondary">Help</a>
+        {% if user.is_superadmin %}
+            <a href="{% url 'core:platform_dashboard' %}" class="btn btn-dark">Platform Overview</a>
+            <a href="{% url 'admin:index' %}" class="btn btn-outline-secondary">Django Base (/admin/)</a>
+            <a href="{% url 'core:help' %}" class="btn btn-outline-secondary">Help</a>
+        {% else %}
+            <a href="{% url 'core:dashboard' %}" class="btn btn-dark">Back to dashboard</a>
+            <a href="{% url 'core:notifications' %}" class="btn btn-outline-secondary">Notifications</a>
+            <a href="{% url 'core:help' %}" class="btn btn-outline-secondary">Help</a>
+        {% endif %}
     </div>
-    {% if user.is_authenticated %}
+    {% if user.is_authenticated and not user.is_superadmin %}
     <div class="d-flex flex-wrap justify-content-center gap-3 mt-3 small">
         <a href="{% url 'risks:list' %}" class="text-decoration-none">Risks</a>
         <a href="{% url 'controls:list' %}" class="text-decoration-none">Controls</a>

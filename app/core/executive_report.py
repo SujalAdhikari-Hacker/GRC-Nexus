@@ -425,7 +425,7 @@ def build_executive_report(user):
         .count()
     )
 
-    if getattr(user, 'is_org_admin', False):
+    if getattr(user, 'is_superadmin', False):
         from core.models import ServiceRun
 
         latest_by_service = {}

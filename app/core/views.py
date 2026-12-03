@@ -475,8 +475,7 @@ class UserListView(OrgAdminOnlyMixin, ListView):
 
     def _visible_base_users(self):
         from .tenancy import (
-            get_accessible_organizations,
-            organization_user_ids,
+            organization_users_queryset,
             resolve_user_active_organization,
         )
 
@@ -484,21 +483,16 @@ class UserListView(OrgAdminOnlyMixin, ListView):
         active_org = resolve_user_active_organization(
             user, organization=getattr(self.request, 'organization', None)
         )
-        if active_org is not None:
-            qs = real_users().filter(pk__in=organization_user_ids(active_org))
-            if not getattr(user, 'is_superadmin', False):
-                qs = qs.filter(is_superuser=False).exclude(role=User.ROLE_SUPERADMIN)
-            return qs
-        if getattr(user, 'is_auditor', False):
-            acc_orgs = list(get_accessible_organizations(user))
-            ids = set()
-            for org in acc_orgs:
-                ids |= organization_user_ids(org)
-            return real_users().filter(pk__in=ids) if ids else real_users().none()
-        return scope_queryset(real_users(), user, field='department')
+        if active_org is None:
+            return real_users().none()
+        return (
+            organization_users_queryset(active_org, real_users())
+            .filter(is_superuser=False)
+            .exclude(role=User.ROLE_SUPERADMIN)
+        )
 
     def get_queryset(self):
-        qs = self._visible_base_users().select_related('department', 'mfa').prefetch_related(
+        qs = self._visible_base_users().select_related('department').prefetch_related(
             'groups', 'organization_memberships__organization'
         )
         q = search_query(self.request.GET.get('q', ''))
@@ -537,7 +531,8 @@ class UserListView(OrgAdminOnlyMixin, ListView):
         return qs.order_by('username')
 
     def get_context_data(self, **kwargs):
-        from .tenancy import get_accessible_organizations, resolve_user_active_organization
+        from .mfa import get_org_mfa_status_map
+        from .tenancy import resolve_user_active_organization
 
         ctx = super().get_context_data(**kwargs)
         user = self.request.user
@@ -545,16 +540,15 @@ class UserListView(OrgAdminOnlyMixin, ListView):
             user, organization=getattr(self.request, 'organization', None)
         )
         base = self._visible_base_users()
+        mfa_map = get_org_mfa_status_map(active_org) if active_org is not None else {}
+        for u in ctx.get('users', []):
+            u.mfa_enabled = bool(mfa_map.get(u.pk, {}).get('enabled'))
+            u.is_shared_across_orgs = bool(
+                active_org is not None
+                and any(m.organization_id != active_org.pk for m in u.organization_memberships.all())
+            )
         if active_org is not None:
             ctx['departments'] = Department.objects.filter(organization=active_org).select_related('organization')
-        elif getattr(user, 'is_auditor', False):
-            ctx['departments'] = Department.objects.filter(
-                organization__in=get_accessible_organizations(user)
-            ).select_related('organization')
-        elif user.is_superuser or user_has_org_read(user):
-            ctx['departments'] = Department.objects.all().select_related('organization')
-        elif getattr(user, 'department_id', None):
-            ctx['departments'] = Department.objects.filter(pk=user.department_id).select_related('organization')
         else:
             ctx['departments'] = Department.objects.none()
         ctx['search_query'] = self.request.GET.get('q', '')
@@ -562,11 +556,11 @@ class UserListView(OrgAdminOnlyMixin, ListView):
         ctx['selected_role'] = self.request.GET.get('role', '')
         ctx['total_count'] = base.count()
         ctx['hod_count'] = base.filter(is_hod=True).count()
-        ctx['super_count'] = base.filter(is_superuser=True).count()
-        ctx['lead_auditor_count'] = base.filter(role=User.ROLE_LEAD_AUDITOR, is_superuser=False).count()
-        ctx['assistant_count'] = base.filter(role=User.ROLE_AUDIT_ASSISTANT, is_superuser=False).count()
-        ctx['org_admin_count'] = base.filter(role=User.ROLE_ORG_ADMIN, is_superuser=False).count()
-        ctx['officer_count'] = base.filter(role=User.ROLE_COMPLIANCE_OFFICER, is_superuser=False).count()
+        ctx['super_count'] = 0
+        ctx['lead_auditor_count'] = base.filter(role=User.ROLE_LEAD_AUDITOR).count()
+        ctx['assistant_count'] = base.filter(role=User.ROLE_AUDIT_ASSISTANT).count()
+        ctx['org_admin_count'] = base.filter(role=User.ROLE_ORG_ADMIN).count()
+        ctx['officer_count'] = base.filter(role=User.ROLE_COMPLIANCE_OFFICER).count()
         return ctx
 
 
@@ -591,6 +585,7 @@ class UserUpdateView(OrgAdminOrSuperuserMixin, UpdateView):
     success_url = reverse_lazy('core:users_list')
 
     def get_queryset(self):
+        from .models import OrganizationMember
         from .tenancy import organization_users_queryset, resolve_user_active_organization
 
         qs = real_users()
@@ -601,7 +596,12 @@ class UserUpdateView(OrgAdminOrSuperuserMixin, UpdateView):
             qs = organization_users_queryset(active_org, qs)
         else:
             return qs.none()
-        return qs.filter(is_superuser=False).exclude(role=User.ROLE_SUPERADMIN)
+        other_org_user_ids = OrganizationMember.objects.exclude(organization=active_org).values('user_id')
+        return (
+            qs.filter(is_superuser=False)
+            .exclude(role=User.ROLE_SUPERADMIN)
+            .exclude(pk__in=other_org_user_ids)
+        )
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -612,15 +612,20 @@ class UserUpdateView(OrgAdminOrSuperuserMixin, UpdateView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         if getattr(self, 'object', None):
-            from .models import UserMFA
+            from .mfa import get_org_mfa_status_map
+            from .tenancy import resolve_user_active_organization
 
             if 'password_form' not in ctx:
                 from django.contrib.auth.forms import SetPasswordForm
 
                 ctx['password_form'] = SetPasswordForm(self.object)
-            ctx['target_mfa'] = UserMFA.objects.filter(
-                user=self.object, enabled=True
-            ).first()
+            active_org = resolve_user_active_organization(
+                self.request.user, organization=getattr(self.request, 'organization', None)
+            )
+            status_entry = get_org_mfa_status_map(active_org).get(self.object.pk)
+            ctx['target_mfa'] = (
+                status_entry if (status_entry and status_entry.get('enabled')) else None
+            )
         return ctx
 
 

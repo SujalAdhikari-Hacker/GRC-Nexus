@@ -249,7 +249,7 @@ class EmailSettingsViewTests(TestCase):
             'notify_on_new': 'on',
         })
         self.assertRedirects(response, reverse('core:email_settings'))
-        cfg = EmailSettings.get_solo()
+        cfg = EmailSettings.get_solo(organization=self.org)
         self.assertTrue(cfg.is_enabled)
         self.assertEqual(cfg.host, '192.168.56.10')
         self.assertEqual(cfg.password, 's3cret')
@@ -257,7 +257,7 @@ class EmailSettingsViewTests(TestCase):
         self.assertEqual(cfg.updated_by, self.org_admin)
 
     def test_blank_password_keeps_the_existing_one(self):
-        cfg = EmailSettings.get_solo()
+        cfg = EmailSettings.get_solo(organization=self.org)
         cfg.set_password('original')
         cfg.save()
 
@@ -274,7 +274,52 @@ class EmailSettingsViewTests(TestCase):
             'timeout': '20',
             'notify_on_new': 'on',
         })
-        self.assertEqual(EmailSettings.get_solo().password, 'original')
+        self.assertEqual(EmailSettings.get_solo(organization=self.org).password, 'original')
+
+    def test_smtp_settings_are_isolated_per_organization(self):
+        from core.models import Organization, OrganizationMember
+
+        org_b = Organization.objects.create(name='Email Org B')
+        dept_b = Department.objects.create(name='Email Dept B', organization=org_b)
+        admin_b = User.objects.create_user(
+            'email_org_b_admin', 'adminb@everest.local', 'pw',
+            role=User.ROLE_ORG_ADMIN, department=dept_b, is_hod=True,
+        )
+        OrganizationMember.objects.create(user=admin_b, organization=org_b, role_in_org=User.ROLE_ORG_ADMIN)
+
+        self.client.force_login(self.org_admin)
+        self.client.post(reverse('core:email_settings'), {
+            'is_enabled': 'on',
+            'host': 'smtp.org-a.example',
+            'port': '587',
+            'security': 'starttls',
+            'username': 'org-a',
+            'password': 'secret-a',
+            'from_name': 'Org A',
+            'from_email': 'noreply@org-a.example',
+            'timeout': '20',
+            'notify_on_new': 'on',
+        })
+
+        self.client.force_login(admin_b)
+        resp_b = self.client.get(reverse('core:email_settings'))
+        self.assertEqual(resp_b.status_code, 200)
+        self.assertNotContains(resp_b, 'smtp.org-a.example')
+
+        self.client.post(reverse('core:email_settings'), {
+            'is_enabled': 'on',
+            'host': 'smtp.org-b.example',
+            'port': '465',
+            'security': 'ssl',
+            'username': 'org-b',
+            'password': 'secret-b',
+            'from_name': 'Org B',
+            'from_email': 'noreply@org-b.example',
+            'timeout': '20',
+            'notify_on_new': 'on',
+        })
+        self.assertEqual(EmailSettings.get_solo(organization=self.org).host, 'smtp.org-a.example')
+        self.assertEqual(EmailSettings.get_solo(organization=org_b).host, 'smtp.org-b.example')
 
     def test_test_send_requires_enabled_smtp(self):
         self.client.force_login(self.org_admin)
@@ -285,7 +330,7 @@ class EmailSettingsViewTests(TestCase):
         self.assertEqual(len(mail.outbox), 0)
 
     def test_test_send_rejects_invalid_address(self):
-        cfg = EmailSettings.get_solo()
+        cfg = EmailSettings.get_solo(organization=self.org)
         cfg.is_enabled = True
         cfg.host = '192.168.56.10'
         cfg.save()
@@ -297,7 +342,7 @@ class EmailSettingsViewTests(TestCase):
         self.assertEqual(len(mail.outbox), 0)
 
     def test_test_send_delivers(self):
-        cfg = EmailSettings.get_solo()
+        cfg = EmailSettings.get_solo(organization=self.org)
         cfg.is_enabled = True
         cfg.host = '192.168.56.10'
         cfg.port = 25

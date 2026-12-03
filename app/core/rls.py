@@ -195,13 +195,11 @@ def _expression(table, columns):
     user = "nullif(current_setting('app.user_id', true), '')::bigint"
     org = "nullif(current_setting('app.organization_id', true), '')::bigint"
 
-    # Private AI chat transcripts are strictly per-user. TOTP MFA rows are visible
-    # to their owner, system bypass, or an active ORG_ADMIN within their own org
-    # (for non-superadmin org members only) to inspect status & reset lost 2FA.
-    if table == 'ai_assistant_aichatmessage' and 'user_id' in columns:
+    # Per-user MFA secrets/backup codes and AI chat transcripts are strictly
+    # owner-only in SQL. Org admins inspect non-secret MFA status via the
+    # narrow SECURITY DEFINER function ``grc_org_mfa_status``.
+    if table in ('core_usermfa', 'ai_assistant_aichatmessage') and 'user_id' in columns:
         return f'{bypass} OR user_id = {user}'
-    if table == 'core_usermfa' and 'user_id' in columns:
-        return f'{bypass} OR user_id = {user} OR grc_org_admin_can_read_mfa(user_id)'
 
     if table in _SHARED_DEFAULT_CATEGORY_TABLES and 'organization_id' in columns:
         return f'{bypass} OR organization_id IS NULL OR grc_can_access_org(organization_id)'
@@ -306,21 +304,109 @@ def build_statements(connection=None):
 
     statements.append(
         """
-        CREATE OR REPLACE FUNCTION grc_org_admin_can_read_mfa(p_user_id bigint)
-        RETURNS boolean
-        LANGUAGE sql
-        STABLE
+        CREATE OR REPLACE FUNCTION grc_org_mfa_status(p_org_id bigint)
+        RETURNS TABLE(
+            user_id bigint,
+            enabled boolean,
+            confirmed_at timestamptz,
+            last_used_at timestamptz
+        )
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = public, pg_temp
         AS $$
-            SELECT current_setting('app.is_org_admin', true) = 'on'
-               AND nullif(current_setting('app.organization_id', true), '') IS NOT NULL
-               AND EXISTS (
-                   SELECT 1
-                   FROM organization_members om
-                   JOIN core_user u ON u.id = p_user_id
-                   WHERE om.user_id = p_user_id
-                     AND om.organization_id = nullif(current_setting('app.organization_id', true), '')::bigint
-                     AND u.is_superuser = false
-               );
+        DECLARE
+            v_prev_bypass text;
+        BEGIN
+            IF current_setting('app.is_org_admin', true) <> 'on'
+               OR p_org_id IS NULL
+               OR nullif(current_setting('app.organization_id', true), '')::bigint IS DISTINCT FROM p_org_id
+            THEN
+                RETURN;
+            END IF;
+
+            v_prev_bypass := current_setting('app.bypass_rls', true);
+            PERFORM set_config('app.bypass_rls', 'on', true);
+            BEGIN
+                RETURN QUERY
+                SELECT m.user_id, m.enabled, m.confirmed_at, m.last_used_at
+                FROM core_usermfa m
+                JOIN core_user u ON u.id = m.user_id
+                WHERE u.is_superuser = false
+                  AND (
+                      EXISTS (
+                          SELECT 1 FROM organization_members om
+                          WHERE om.user_id = m.user_id AND om.organization_id = p_org_id
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM core_department d
+                          WHERE d.id = u.department_id AND d.organization_id = p_org_id
+                      )
+                  );
+            EXCEPTION WHEN OTHERS THEN
+                PERFORM set_config('app.bypass_rls', COALESCE(NULLIF(v_prev_bypass, ''), 'off'), true);
+                RAISE;
+            END;
+            PERFORM set_config('app.bypass_rls', COALESCE(NULLIF(v_prev_bypass, ''), 'off'), true);
+        END;
+        $$
+        """
+    )
+    statements.append(
+        """
+        CREATE OR REPLACE FUNCTION grc_org_admin_delete_mfa(p_org_id bigint, p_target_user_id bigint)
+        RETURNS integer
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = public, pg_temp
+        AS $$
+        DECLARE
+            deleted_count integer := 0;
+            v_prev_bypass text;
+        BEGIN
+            IF current_setting('app.is_org_admin', true) <> 'on'
+               OR p_org_id IS NULL
+               OR p_target_user_id IS NULL
+               OR nullif(current_setting('app.organization_id', true), '')::bigint IS DISTINCT FROM p_org_id
+            THEN
+                RETURN 0;
+            END IF;
+
+            IF NOT EXISTS (
+                SELECT 1
+                FROM core_user u
+                WHERE u.id = p_target_user_id
+                  AND u.is_superuser = false
+                  AND (
+                      EXISTS (
+                          SELECT 1 FROM organization_members om
+                          WHERE om.user_id = p_target_user_id AND om.organization_id = p_org_id
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM core_department d
+                          WHERE d.id = u.department_id AND d.organization_id = p_org_id
+                      )
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM organization_members om2
+                      WHERE om2.user_id = p_target_user_id AND om2.organization_id <> p_org_id
+                  )
+            ) THEN
+                RETURN 0;
+            END IF;
+
+            v_prev_bypass := current_setting('app.bypass_rls', true);
+            PERFORM set_config('app.bypass_rls', 'on', true);
+            BEGIN
+                DELETE FROM core_usermfa WHERE user_id = p_target_user_id;
+                GET DIAGNOSTICS deleted_count = ROW_COUNT;
+            EXCEPTION WHEN OTHERS THEN
+                PERFORM set_config('app.bypass_rls', COALESCE(NULLIF(v_prev_bypass, ''), 'off'), true);
+                RAISE;
+            END;
+            PERFORM set_config('app.bypass_rls', COALESCE(NULLIF(v_prev_bypass, ''), 'off'), true);
+            RETURN deleted_count;
+        END;
         $$
         """
     )
@@ -387,6 +473,7 @@ def build_statements(connection=None):
                 "WITH CHECK (current_setting('app.bypass_rls', true) = 'on')"
             ),
         ])
+    statements.append('DROP FUNCTION IF EXISTS grc_org_admin_can_read_mfa(bigint)')
     return statements
 
 
@@ -439,3 +526,5 @@ def remove_rls(apps=None, schema_editor=None, connection=None):
         cursor.execute('DROP FUNCTION IF EXISTS grc_can_access(text, bigint)')
         cursor.execute('DROP FUNCTION IF EXISTS grc_can_access_org(bigint)')
         cursor.execute('DROP FUNCTION IF EXISTS grc_org_admin_can_read_mfa(bigint)')
+        cursor.execute('DROP FUNCTION IF EXISTS grc_org_mfa_status(bigint)')
+        cursor.execute('DROP FUNCTION IF EXISTS grc_org_admin_delete_mfa(bigint, bigint)')

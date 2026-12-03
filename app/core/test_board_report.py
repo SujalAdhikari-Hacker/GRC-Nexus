@@ -64,17 +64,35 @@ class BoardReportPackTests(TestCase):
         self.assertGreater(len(pdf), 5000)
 
     def test_command_sends_pdf_records_servicerun_and_enforces_monthly_window(self):
-        org = OrganisationProfile.get()
+        org = OrganisationProfile.get(organization=self.org)
         org.board_report_recipients = 'board@example.com, ciso@example.com'
         org.board_report_enabled = True
         org.save()
 
+        # Verify multi-org sweep sends independent board reports to every active org
+        org2 = Organization.objects.create(name='Board Report Org 2', status='active')
+        dept2 = Department.objects.create(name='Org2 Office', organization=org2)
+        oa2 = User.objects.create_user(
+            username='board_org2_admin',
+            email='board-oa2@example.com',
+            password='StrongPassword!123',
+            role=User.ROLE_ORG_ADMIN,
+            department=dept2,
+            is_hod=True,
+        )
+        OrganizationMember.objects.create(user=oa2, organization=org2, role_in_org=User.ROLE_ORG_ADMIN)
+        prof2 = OrganisationProfile.get(organization=org2)
+        prof2.board_report_recipients = 'board2@example.com'
+        prof2.board_report_enabled = True
+        prof2.save()
+
         out = StringIO()
         call_command('send_board_report', stdout=out)
 
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(mail.outbox[0].to, ['board@example.com', 'ciso@example.com'])
+        self.assertEqual(mail.outbox[1].to, ['board2@example.com'])
         msg = mail.outbox[0]
-        self.assertEqual(msg.to, ['board@example.com', 'ciso@example.com'])
         self.assertEqual(len(msg.attachments), 1)
         att_name, att_bytes, att_mime = msg.attachments[0]
         self.assertTrue(att_name.startswith('grcnexus_board_report_'))
@@ -88,18 +106,18 @@ class BoardReportPackTests(TestCase):
 
         run = ServiceRun.objects.get(service='send_board_report')
         self.assertEqual(run.status, 'ok')
-        self.assertEqual(run.counts.get('sent'), 1)
+        self.assertEqual(run.counts.get('sent'), 2)
 
         # Immediate second run without --force is skipped by monthly cooldown
         call_command('send_board_report', stdout=StringIO())
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(mail.outbox), 2)
 
         # --force sends even within the cooldown window
         call_command('send_board_report', force=True, stdout=StringIO())
-        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(len(mail.outbox), 4)
 
     def test_disabled_flag_and_dry_run_behave_cleanly(self):
-        org = OrganisationProfile.get()
+        org = OrganisationProfile.get(organization=self.org)
         org.board_report_enabled = False
         org.board_report_recipients = 'board@example.com'
         org.save()
@@ -297,7 +315,8 @@ class PdfReportsV330Tests(TestCase):
         self.assertEqual(ctx_admin['checksummed_evidence'], 1)
         self.assertTrue(ctx_admin['chart_vendor_scores'])
         self.assertTrue(ctx_admin['chart_bia'])
-        self.assertTrue(ctx_admin['service_health_rows'])
+        # ServiceRun is platform-only and never exposed to tenant users
+        self.assertEqual(ctx_admin['service_health_rows'], [])
 
         # Tenant B / non-admin must not see Org A records or system ServiceRuns
         set_current_organization(self.org_b)

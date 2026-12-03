@@ -97,99 +97,132 @@ class Command(LoggedCommand):
 
     def handle(self, *args, **options):
         from core.models import Organization
-        from core.tenancy import organization_users_queryset, set_current_organization
+        from core.tenancy import (
+            get_current_organization,
+            organization_users_queryset,
+            set_current_organization,
+        )
 
         now = timezone.now()
         today = timezone.localdate()
         force = bool(options.get('force'))
         dry_run = bool(options.get('dry_run'))
         org_id = options.get('org_id')
-        tenant_org = None
+
         if org_id:
             tenant_org = Organization.objects.filter(pk=org_id).first()
             if tenant_org is None:
                 raise CommandError(f'Organization #{org_id} does not exist.')
-            org = OrganisationProfile.get(organization=tenant_org)
+            targets = [(tenant_org, OrganisationProfile.get(organization=tenant_org))]
         else:
-            org = OrganisationProfile.get()
-            tenant_org = getattr(org, 'organization', None)
+            active_orgs = list(Organization.objects.filter(status='active').order_by('pk'))
+            if active_orgs:
+                targets = [
+                    (tenant_org, OrganisationProfile.get(organization=tenant_org))
+                    for tenant_org in active_orgs
+                ]
+            else:
+                legacy_prof = OrganisationProfile.get()
+                targets = [(getattr(legacy_prof, 'organization', None), legacy_prof)]
 
-        if not org.board_report_enabled and not force:
-            self.record_counts(sent=0, skipped_disabled=1, skipped_window=0, skipped_no_recipients=0)
-            self.stdout.write('Board report pack is disabled in Organisation Profile.')
-            return
-
-        if not _is_monthly_due(org, now, force):
-            self.record_counts(sent=0, skipped_disabled=0, skipped_window=1, skipped_no_recipients=0)
-            self.stdout.write('Monthly board report already sent within the current cycle.')
-            return
-
-        recipients = resolve_board_recipients(org, options.get('to'))
-        if not recipients:
-            self.record_counts(sent=0, skipped_disabled=0, skipped_window=0, skipped_no_recipients=1)
-            self.stdout.write(self.style.WARNING('No board report recipients configured.'))
-            return
-
-        User = get_user_model()
-        if tenant_org is not None:
-            org_users = organization_users_queryset(tenant_org, User.objects.filter(is_active=True))
-            report_user = (
-                org_users.filter(role=User.ROLE_ORG_ADMIN).order_by('pk').first()
-                or org_users.filter(role=User.ROLE_LEAD_AUDITOR).order_by('pk').first()
-            )
-        else:
-            report_user = (
-                User.objects.filter(is_active=True, role=User.ROLE_ORG_ADMIN).order_by('pk').first()
-                or User.objects.filter(is_active=True, role=User.ROLE_LEAD_AUDITOR).order_by('pk').first()
-                or User.objects.filter(is_active=True, is_superuser=False).order_by('pk').first()
-            )
-        if report_user is None:
-            raise CommandError('No active Organization Admin or Lead Auditor available to generate the board report.')
-
-        prev_org = None
-        if tenant_org is not None:
-            from core.tenancy import get_current_organization
-            prev_org = get_current_organization()
-            set_current_organization(tenant_org)
-        try:
-            report_data = build_executive_report(report_user)
-        finally:
-            if tenant_org is not None:
-                set_current_organization(prev_org)
-        pdf_bytes = render_pdf_bytes(
-            'reports/executive_report.html',
-            report_data,
-            generated_by=report_user,
-        )
+        total_sent = 0
+        total_recipients = 0
+        total_pdf_bytes = 0
+        skipped_disabled = 0
+        skipped_window = 0
+        skipped_no_recipients = 0
         period_label = today.strftime('%B %Y')
         filename = f'grcnexus_board_report_{today:%Y-%m}.pdf'
+        User = get_user_model()
 
-        if dry_run:
-            self.stdout.write(
-                f'Would email {filename} ({len(pdf_bytes)} bytes) to: {", ".join(recipients)}'
+        for tenant_org, org in targets:
+            if not org.board_report_enabled and not force:
+                skipped_disabled += 1
+                self.stdout.write(f'Board report pack is disabled ({org}).')
+                continue
+
+            if not _is_monthly_due(org, now, force):
+                skipped_window += 1
+                self.stdout.write(f'Monthly board report already sent within current cycle ({org}).')
+                continue
+
+            recipients = resolve_board_recipients(org, options.get('to'))
+            if not recipients:
+                skipped_no_recipients += 1
+                self.stdout.write(self.style.WARNING(f'No board report recipients configured ({org}).'))
+                continue
+
+            if tenant_org is not None:
+                org_users = organization_users_queryset(tenant_org, User.objects.filter(is_active=True))
+                report_user = (
+                    org_users.filter(role=User.ROLE_ORG_ADMIN).order_by('pk').first()
+                    or org_users.filter(role=User.ROLE_LEAD_AUDITOR).order_by('pk').first()
+                )
+                if report_user is None and len(targets) == 1:
+                    raise CommandError(
+                        'No active Organization Admin or Lead Auditor available to generate the board report.'
+                    )
+                if report_user is None:
+                    self.stdout.write(self.style.WARNING(
+                        f'Skipping {tenant_org.name}: no active Organization Admin or Lead Auditor.'
+                    ))
+                    continue
+            else:
+                report_user = (
+                    User.objects.filter(is_active=True, role=User.ROLE_ORG_ADMIN).order_by('pk').first()
+                    or User.objects.filter(is_active=True, role=User.ROLE_LEAD_AUDITOR).order_by('pk').first()
+                    or User.objects.filter(is_active=True, is_superuser=False).order_by('pk').first()
+                )
+                if report_user is None:
+                    raise CommandError(
+                        'No active Organization Admin or Lead Auditor available to generate the board report.'
+                    )
+
+            prev_org = get_current_organization()
+            if tenant_org is not None:
+                set_current_organization(tenant_org)
+            try:
+                report_data = build_executive_report(report_user)
+            finally:
+                set_current_organization(prev_org)
+
+            pdf_bytes = render_pdf_bytes(
+                'reports/executive_report.html',
+                report_data,
+                generated_by=report_user,
             )
-            return
 
-        delivered = send_board_report_email(
-            recipients,
-            pdf_bytes,
-            report_data=report_data,
-            period_label=period_label,
-            filename=filename,
-        )
-        if delivered:
-            org.last_board_report_date = today
-            org.last_board_report_sent_at = now
-            org.save(update_fields=['last_board_report_date', 'last_board_report_sent_at'])
+            if dry_run:
+                self.stdout.write(
+                    f'Would email {filename} ({len(pdf_bytes)} bytes) for {org} to: {", ".join(recipients)}'
+                )
+                continue
+
+            delivered = send_board_report_email(
+                recipients,
+                pdf_bytes,
+                report_data=report_data,
+                period_label=period_label,
+                filename=filename,
+                organization=tenant_org,
+            )
+            if delivered:
+                org.last_board_report_date = today
+                org.last_board_report_sent_at = now
+                org.save(update_fields=['last_board_report_date', 'last_board_report_sent_at'])
+
+            total_sent += delivered
+            total_recipients += len(recipients)
+            total_pdf_bytes += len(pdf_bytes)
 
         self.record_counts(
-            sent=delivered,
-            recipients=len(recipients),
-            pdf_bytes=len(pdf_bytes),
-            skipped_disabled=0,
-            skipped_window=0,
-            skipped_no_recipients=0,
+            sent=total_sent,
+            recipients=total_recipients,
+            pdf_bytes=total_pdf_bytes,
+            skipped_disabled=skipped_disabled,
+            skipped_window=skipped_window,
+            skipped_no_recipients=skipped_no_recipients,
         )
         self.stdout.write(self.style.SUCCESS(
-            f'Board report pack complete — delivered={delivered} to {len(recipients)} recipient(s) ({filename}).'
+            f'Board report pack complete — delivered={total_sent} to {total_recipients} recipient(s) ({filename}).'
         ))

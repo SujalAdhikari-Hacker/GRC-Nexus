@@ -1,14 +1,17 @@
 """Tenant-isolated Django Admin site (Organization Django Base) at ``/org-admin/db/``.
 
-Gives each Organization Admin (or a Superadmin operating inside a specific
-client organization) a full Django Admin database management interface locked
-strictly to their active organization:
+Gives each Organization Admin a dedicated Django Admin database management
+interface locked strictly to their assigned organization's administration and
+catalog tables (``User``, ``Department``, ``OrganisationProfile``, ``Vendor``,
+``AssetCategory``, ``RiskCategory``, and ``PolicyCategory``):
 
 * Organization 1's admin sees/edits ONLY Organization 1's Vendors (e.g. AWS,
-  Oracle), Users, Departments, Categories, Assets, Risks, Policies, Controls,
-  Tickets, Incidents, KRIs, and Audits.
+  Oracle), Users, Departments, Organization Profile, and Categories.
 * Organization 2's admin sees/edits ONLY Organization 2's Vendors (e.g. MS
-  Office, Meta), Users, Departments, Categories, etc.
+  Office, Meta), Users, Departments, Organization Profile, and Categories.
+* Operational workflow records (Assets, Risks, Policies, Controls, Incidents,
+  Audits, Findings, Evidence, Tickets, Compliance Assessments) remain governed
+  by their application state machines rather than raw Django Admin tables.
 * Global ``/admin/`` remains strictly restricted to Platform Superadmins
   (``is_staff=True`` & ``is_superuser=True``), while ``ORG_ADMIN`` keeps
   ``is_staff=False`` so it is always rejected from ``/admin/``.
@@ -24,10 +27,8 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from simple_history.admin import SimpleHistoryAdmin
 
-from assets.models import Asset, AssetCategory
-from audits.models import ActionItem, Audit, AuditFinding, ControlTest, EvidenceItem
-from controls.models import Control, ControlEvidence, ControlFrameworkMapping
-from core.models import Department, OrganisationProfile, User, real_users
+from assets.models import AssetCategory
+from core.models import Department, OrganisationProfile, User
 from core.tenancy import (
     org_scoped_category_queryset,
     organization_departments_queryset,
@@ -38,13 +39,9 @@ from core.tenancy import (
     sync_user_organization_membership,
     user_can_access_organization,
 )
-from frameworks.models import ComplianceAssessment, ComplianceAssessmentItem
-from incidents.models import Incident
-from kris.models import KRI, KRIReading
-from policies.models import Policy, PolicyCategory
-from risks.models import Risk, RiskAppetite, RiskCategory, RiskException, RiskTreatment
-from tickets.models import Ticket
-from vendors.models import Vendor, VendorAssessment
+from policies.models import PolicyCategory
+from risks.models import RiskCategory
+from vendors.models import Vendor
 
 
 def _tenant_org_for_request(request):
@@ -73,8 +70,7 @@ class TenantAdminSite(admin.AdminSite):
         def inner(request, *args, **kwargs):
             if request.user.is_authenticated and not self.has_permission(request):
                 raise PermissionDenied(
-                    'Only Organization Admins (or Superadmins inside an active client '
-                    'organization) can access the Organization Django Base.'
+                    'Only Organization Admins can access the Organization Django Base.'
                 )
             return super(TenantAdminSite, self).admin_view(view, cacheable=cacheable)(
                 request, *args, **kwargs
@@ -166,6 +162,8 @@ class _TenantModelAdminMixin:
             return qs.filter(**{self.parent_org_path: org})
         if hasattr(self.model, 'organization_id'):
             return qs.filter(organization=org)
+        if hasattr(self.model, 'owner_dept_id'):
+            return qs.filter(owner_dept__organization=org)
         return qs.none()
 
     def get_exclude(self, request, obj=None):
@@ -190,8 +188,8 @@ class _TenantModelAdminMixin:
                 kwargs['queryset'] = uqs.order_by('username')
             elif rel in (AssetCategory, RiskCategory, PolicyCategory):
                 kwargs['queryset'] = org_scoped_category_queryset(rel, org)
-            elif rel in (Vendor, Asset, Risk, Policy, Control, Audit, KRI, AuditFinding):
-                kwargs['queryset'] = rel.objects.filter(organization=org)
+            elif rel is Vendor:
+                kwargs['queryset'] = Vendor.objects.filter(organization=org)
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def formfield_for_manytomany(self, db_field, request, **kwargs):
@@ -200,8 +198,10 @@ class _TenantModelAdminMixin:
         if org is not None and rel is not None:
             if rel is Department:
                 kwargs['queryset'] = organization_departments_queryset(org)
-            elif rel in (Vendor, Asset, Risk, Policy, Control):
-                kwargs['queryset'] = rel.objects.filter(organization=org)
+            elif rel is Vendor:
+                kwargs['queryset'] = Vendor.objects.filter(organization=org)
+            elif rel.__name__ in ('Asset', 'Policy', 'Control', 'ComplianceAssessment'):
+                kwargs['queryset'] = rel.objects.filter(owner_dept__organization=org)
             elif rel.__name__ == 'Framework' and org.assigned_frameworks.exists():
                 kwargs['queryset'] = org.assigned_frameworks.all().order_by('name')
         return super().formfield_for_manytomany(db_field, request, **kwargs)
@@ -237,6 +237,22 @@ class TenantUserAdmin(_TenantModelAdminMixin, admin.ModelAdmin):
     form = _TenantUserChangeForm
     change_password_form = AdminPasswordChangeForm
 
+    def _is_shared_across_orgs(self, request, obj) -> bool:
+        org = self._org(request)
+        if org is None or obj is None or not getattr(obj, 'pk', None):
+            return False
+        return obj.organization_memberships.exclude(organization=org).exists()
+
+    def has_change_permission(self, request, obj=None):
+        if obj is not None and self._is_shared_across_orgs(request, obj):
+            return False
+        return super().has_change_permission(request, obj=obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and self._is_shared_across_orgs(request, obj):
+            return False
+        return super().has_delete_permission(request, obj=obj)
+
     def get_form(self, request, obj=None, **kwargs):
         if obj is None:
             kwargs['form'] = self.add_form
@@ -245,6 +261,10 @@ class TenantUserAdmin(_TenantModelAdminMixin, admin.ModelAdmin):
         form_cls = super().get_form(request, obj, **kwargs)
 
         org = self._org(request)
+        shared_across_orgs = bool(
+            obj is not None and obj.pk and org is not None
+            and obj.organization_memberships.exclude(organization=org).exists()
+        )
 
         class _ScopedTenantUserForm(form_cls):
             def __init__(self, *fargs, **fkwargs):
@@ -256,15 +276,38 @@ class TenantUserAdmin(_TenantModelAdminMixin, admin.ModelAdmin):
                         (User.ROLE_LEAD_AUDITOR, 'Lead Auditor'),
                         (User.ROLE_AUDIT_ASSISTANT, 'Audit Assistant'),
                     ]
+                    if shared_across_orgs:
+                        self.fields['role'].disabled = True
                 if org is not None and 'department' in self.fields:
                     self.fields['department'].queryset = organization_departments_queryset(org)
                     if not self.initial.get('department'):
                         self.fields['department'].initial = org.get_default_department().pk
+                    if shared_across_orgs:
+                        self.fields['department'].disabled = True
+                if shared_across_orgs:
+                    for fname in ('is_active', 'account_status'):
+                        if fname in self.fields:
+                            self.fields[fname].disabled = True
+
+            def clean_role(self):
+                role_val = self.cleaned_data.get('role')
+                if (
+                    self.instance.pk
+                    and org is not None
+                    and self.instance.organization_memberships.exclude(organization=org).exists()
+                    and role_val in (User.ROLE_COMPLIANCE_OFFICER, User.ROLE_ORG_ADMIN)
+                ):
+                    raise forms.ValidationError(
+                        'Cannot change a multi-organization auditor to a single-organization role.'
+                    )
+                return role_val
 
         return _ScopedTenantUserForm
 
     def save_model(self, request, obj, form, change):
         org = self._org(request)
+        if obj.pk and org is not None and obj.organization_memberships.exclude(organization=org).exists():
+            raise PermissionDenied('Cannot modify a user belonging to multiple organizations.')
         if org is not None and not obj.department_id:
             obj.department = org.get_default_department()
         allowed_roles = (
@@ -305,26 +348,11 @@ class TenantVendorAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
     filter_horizontal = ('compliance_attestations', 'provides_assets')
 
 
-@admin.register(VendorAssessment, site=tenant_admin_site)
-class TenantVendorAssessmentAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    parent_org_path = 'vendor__organization'
-    list_display = ('assessment_id', 'vendor', 'overall_score', 'overall_risk_rating', 'status', 'assessment_date')
-    list_filter = ('status', 'overall_risk_rating')
-
-
 @admin.register(AssetCategory, site=tenant_admin_site)
 class TenantAssetCategoryAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
     is_category_model = True
     list_display = ('name', 'organization', 'description')
     search_fields = ('name',)
-
-
-@admin.register(Asset, site=tenant_admin_site)
-class TenantAssetAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('asset_id', 'name', 'asset_type', 'vendor', 'environment', 'criticality', 'owner_dept', 'is_active')
-    list_filter = ('asset_type', 'environment', 'criticality', 'is_active', 'owner_dept')
-    search_fields = ('asset_id', 'name', 'hostname', 'ip_address')
-    readonly_fields = ('asset_id', 'created_at', 'updated_at')
 
 
 @admin.register(RiskCategory, site=tenant_admin_site)
@@ -334,117 +362,8 @@ class TenantRiskCategoryAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
     search_fields = ('name',)
 
 
-@admin.register(RiskAppetite, site=tenant_admin_site)
-class TenantRiskAppetiteAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('__str__', 'appetite_level', 'max_inherent_score', 'max_residual_score', 'board_approved')
-
-
-@admin.register(Risk, site=tenant_admin_site)
-class TenantRiskAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('title', 'category', 'likelihood', 'impact', 'residual_score', 'status', 'owner_dept')
-    list_filter = ('status', 'category', 'owner_dept')
-    search_fields = ('title', 'description')
-
-
-@admin.register(RiskTreatment, site=tenant_admin_site)
-class TenantRiskTreatmentAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    parent_org_path = 'risk__organization'
-    list_display = ('risk', 'strategy', 'status', 'owner_user', 'due_date', 'completed_date')
-
-
-@admin.register(RiskException, site=tenant_admin_site)
-class TenantRiskExceptionAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    parent_org_path = 'risk__organization'
-    list_display = ('exception_id', 'risk', 'status', 'expiry_date')
-
-
 @admin.register(PolicyCategory, site=tenant_admin_site)
 class TenantPolicyCategoryAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
     is_category_model = True
     list_display = ('name', 'organization', 'description')
     search_fields = ('name',)
-
-
-@admin.register(Policy, site=tenant_admin_site)
-class TenantPolicyAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('code', 'title', 'category', 'status', 'owner_dept', 'next_review_date')
-    list_filter = ('status', 'category', 'owner_dept')
-    search_fields = ('code', 'title')
-
-
-@admin.register(Control, site=tenant_admin_site)
-class TenantControlAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('code', 'name', 'control_type', 'status', 'effectiveness_rating', 'owner_dept')
-    list_filter = ('control_type', 'status', 'effectiveness_rating', 'owner_dept')
-    search_fields = ('code', 'name')
-
-
-@admin.register(ControlEvidence, site=tenant_admin_site)
-class TenantControlEvidenceAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    parent_org_path = 'control__organization'
-    list_display = ('control', 'description', 'uploaded_by', 'uploaded_at')
-
-
-@admin.register(ControlFrameworkMapping, site=tenant_admin_site)
-class TenantControlFrameworkMappingAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    parent_org_path = 'control__organization'
-    list_display = ('control', 'framework_control', 'relationship')
-
-
-@admin.register(Incident, site=tenant_admin_site)
-class TenantIncidentAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('reference', 'title', 'severity', 'status', 'owner_dept', 'detected_at')
-    list_filter = ('severity', 'status', 'owner_dept')
-    search_fields = ('reference', 'title')
-
-
-@admin.register(KRI, site=tenant_admin_site)
-class TenantKRIAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('name', 'category', 'kri_type', 'current_value', 'unit', 'owner_dept')
-    list_filter = ('category', 'kri_type', 'owner_dept')
-
-
-@admin.register(KRIReading, site=tenant_admin_site)
-class TenantKRIReadingAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    parent_org_path = 'kri__organization'
-    list_display = ('kri', 'reading_date', 'value', 'recorded_by')
-
-
-@admin.register(Ticket, site=tenant_admin_site)
-class TenantTicketAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('ticket_id', 'title', 'priority', 'status', 'owner_dept', 'assigned_to', 'due_date')
-    list_filter = ('priority', 'status', 'owner_dept')
-    search_fields = ('ticket_id', 'title')
-
-
-@admin.register(Audit, site=tenant_admin_site)
-class TenantAuditAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('name', 'audit_type', 'status', 'owner_dept', 'auditor_lead', 'start_date', 'end_date')
-    list_filter = ('audit_type', 'status', 'owner_dept')
-
-
-@admin.register(AuditFinding, site=tenant_admin_site)
-class TenantAuditFindingAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('title', 'severity', 'status', 'audit', 'owner_dept', 'due_date')
-    list_filter = ('severity', 'status', 'owner_dept')
-
-
-@admin.register(EvidenceItem, site=tenant_admin_site)
-class TenantEvidenceItemAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('title', 'audit', 'review_status', 'owner_dept', 'created_at')
-
-
-@admin.register(ActionItem, site=tenant_admin_site)
-class TenantActionItemAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('title', 'priority', 'status', 'owner_dept', 'due_date')
-
-
-@admin.register(ComplianceAssessment, site=tenant_admin_site)
-class TenantComplianceAssessmentAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    list_display = ('name', 'framework', 'status', 'owner_dept', 'assessment_date')
-
-
-@admin.register(ComplianceAssessmentItem, site=tenant_admin_site)
-class TenantComplianceAssessmentItemAdmin(_TenantModelAdminMixin, SimpleHistoryAdmin):
-    parent_org_path = 'assessment__organization'
-    list_display = ('assessment', 'framework_control', 'status')

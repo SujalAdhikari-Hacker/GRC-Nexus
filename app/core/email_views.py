@@ -1,6 +1,6 @@
-"""Superuser-only email delivery configuration."""
+"""Organization-Admin-only per-organization email delivery configuration."""
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.validators import validate_email
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -10,32 +10,45 @@ from .email_config import describe, send_test_message
 from .mixins import OrgAdminOnlyMixin
 from .settings_forms import EmailSettingsForm
 from .settings_model import EmailSettings
+from .tenancy import resolve_user_active_organization
+
+
+def _require_active_org(request):
+    org = resolve_user_active_organization(
+        request.user, organization=getattr(request, 'organization', None)
+    )
+    if org is None:
+        raise PermissionDenied('Active organization is required.')
+    return org
 
 
 class EmailSettingsView(OrgAdminOnlyMixin, View):
-    """Configure the organisation-wide SMTP relay."""
+    """Configure the active organization's SMTP relay."""
 
     template_name = 'core/email_settings.html'
 
-    def _context(self, form):
-        cfg = EmailSettings.get_solo()
+    def _context(self, form, org):
+        cfg = EmailSettings.get_solo(organization=org)
         return {
             'form': form,
             'cfg': cfg,
-            'status': describe(),
+            'status': describe(organization=org),
             'has_password': bool(cfg.password_encrypted),
         }
 
     def get(self, request):
-        cfg = EmailSettings.get_solo()
+        org = _require_active_org(request)
+        cfg = EmailSettings.get_solo(organization=org)
         form = EmailSettingsForm(instance=cfg)
-        return render(request, self.template_name, self._context(form))
+        return render(request, self.template_name, self._context(form, org))
 
     def post(self, request):
-        cfg = EmailSettings.get_solo()
+        org = _require_active_org(request)
+        cfg = EmailSettings.get_solo(organization=org)
         form = EmailSettingsForm(request.POST, instance=cfg)
         if form.is_valid():
             obj = form.save(commit=False)
+            obj.organization = org
             password = form.cleaned_data.get('password')
             if password:
                 obj.set_password(password)
@@ -45,13 +58,14 @@ class EmailSettingsView(OrgAdminOnlyMixin, View):
             return redirect(reverse('core:email_settings'))
 
         messages.error(request, 'Please fix the errors below.')
-        return render(request, self.template_name, self._context(form))
+        return render(request, self.template_name, self._context(form, org))
 
 
 class SendSMTPTestView(OrgAdminOnlyMixin, View):
-    """Send a test message through the saved SMTP configuration."""
+    """Send a test message through the active organization's SMTP configuration."""
 
     def post(self, request):
+        org = _require_active_org(request)
         recipient = (request.POST.get('recipient') or request.user.email or '').strip()
         try:
             validate_email(recipient)
@@ -59,7 +73,7 @@ class SendSMTPTestView(OrgAdminOnlyMixin, View):
             messages.error(request, 'Enter a valid recipient email address.')
             return redirect(reverse('core:email_settings'))
 
-        cfg = EmailSettings.get_solo()
+        cfg = EmailSettings.get_solo(organization=org)
         if not (cfg.is_enabled and cfg.host):
             messages.error(
                 request,
@@ -67,7 +81,7 @@ class SendSMTPTestView(OrgAdminOnlyMixin, View):
             )
             return redirect(reverse('core:email_settings'))
 
-        delivered = send_test_message(recipient)
+        delivered = send_test_message(recipient, organization=org)
         if delivered:
             messages.success(request, f'Test email sent to {recipient}.')
         else:

@@ -333,7 +333,7 @@ class AnonymousAccessTests(TestCase):
 
 
 class SuperuserOnlyTests(TestCase):
-    """Framework configuration screens are Organization Admin only."""
+    """Global Framework catalog configuration cannot be modified by tenant roles."""
 
     @classmethod
     def setUpTestData(cls):
@@ -352,15 +352,28 @@ class SuperuserOnlyTests(TestCase):
         OrganizationMember.objects.create(user=cls.org_admin, organization=cls.org, role_in_org=User.ROLE_ORG_ADMIN)
         cls.superuser = User.objects.create_superuser('su2', 'su2@example.com', 'pw')
 
-    def test_requirement_form_blocked_for_non_org_admins(self):
-        for user in (self.plain, self.hod, self.superuser):
+    def test_global_framework_crud_blocked_for_tenant_roles(self):
+        for user in (self.plain, self.hod, self.org_admin):
             self.client.force_login(user)
-            with self.subTest(user=user.username):
-                self.assertEqual(self.client.get('/frameworks/controls/new/').status_code, 403)
+            for path in ('/frameworks/new/', '/frameworks/controls/new/'):
+                with self.subTest(user=user.username, path=path):
+                    self.assertEqual(self.client.get(path).status_code, 403)
 
-    def test_requirement_form_allowed_for_org_admin(self):
-        self.client.force_login(self.org_admin)
-        self.assertEqual(self.client.get('/frameworks/controls/new/').status_code, 200)
+    def test_requirement_form_view_mixin_requires_superadmin(self):
+        from django.test import RequestFactory
+        from frameworks.views import FrameworkControlCreateView, FrameworkCreateView
+
+        rf = RequestFactory()
+        for view_cls in (FrameworkCreateView, FrameworkControlCreateView):
+            view = view_cls()
+            req = rf.get('/')
+            req.user = self.superuser
+            view.request = req
+            self.assertTrue(view.test_func())
+
+            for non_sa in (self.plain, self.hod, self.org_admin):
+                req.user = non_sa
+                self.assertFalse(view.test_func())
 
     def test_logout_requires_post(self):
         self.client.force_login(self.superuser)
@@ -3356,7 +3369,7 @@ class Phase2SecurityFixesTests(TestCase):
         from core.settings_model import EmailSettings
 
         EmailSettings.objects.update_or_create(
-            pk=1,
+            organization=self.org,
             defaults={
                 'is_enabled': True,
                 'host': 'smtp.internal-secret.corp',

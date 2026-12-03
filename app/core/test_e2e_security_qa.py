@@ -115,8 +115,9 @@ class MultiTenantEndToEndIntegrationTests(TestCase):
 
             self.client.force_login(int_org_admin)
             self.client.post(reverse('core:org_members', args=[org.pk]), {
-                'action': 'assign_existing',
-                'user_id': str(self.lead.pk),
+                'action': 'invite_existing',
+                'username': self.lead.username,
+                'email': self.lead.email,
             })
 
             r_inv_asst = self.client.post(reverse('core:org_members', args=[org.pk]), {
@@ -334,13 +335,13 @@ class MultiRoleFunctionalTests(TestCase):
         )
 
     def test_superadmin_org_admin_lifecycle_blocks_and_reenables_login(self):
-        # Superadmin creates Org + Org Admin cleanly, while Lead Auditor creation endpoint is 403
+        # Superadmin creates Org + Org Admin cleanly, while legacy Lead Auditor endpoint is removed (404)
         self.client.force_login(self.superadmin)
         self.assertEqual(
-            self.client.post(reverse('core:platform_create_auditor'), {
+            self.client.post('/platform/auditors/new/', {
                 'username': 'blocked_auditor', 'password': self.pw,
             }).status_code,
-            403,
+            404,
         )
         create_resp = self.client.post(reverse('core:platform_create_org_admin'), {
             'organization': str(self.org_a.pk),

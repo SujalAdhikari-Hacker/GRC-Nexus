@@ -1,8 +1,8 @@
-from django.contrib import admin
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
 from django.views.generic import RedirectView
 
+from core.admin import platform_admin_site
 from core.auth_views import SecurePasswordChangeView
 from core.login_view import ThrottledLoginView
 from core.tenant_admin import tenant_admin_site
@@ -19,7 +19,7 @@ class PostOnlyLogoutView(auth_views.LogoutView):
 
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
+    path('admin/', platform_admin_site.urls),
     path('org-admin/db/', tenant_admin_site.urls),
 
     # Auth

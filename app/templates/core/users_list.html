@@ -85,16 +85,16 @@
                     </td>
                     {% if can_admin_organization %}
                     <td class="text-center">
-                        {% if u.mfa and u.mfa.enabled %}
+                        {% if u.mfa_enabled %}
                             <span class="badge bg-success">Enabled</span>
                         {% else %}
                             <span class="text-muted small">Off</span>
                         {% endif %}
                     </td>
                     <td class="text-end text-nowrap">
-                        {% if is_org_admin and not u.is_superadmin %}
+                        {% if is_org_admin and not u.is_superadmin and not u.is_shared_across_orgs %}
                         <div class="d-inline-flex gap-1">
-                            {% if u.mfa and u.mfa.enabled %}
+                            {% if u.mfa_enabled %}
                             <form method="post" action="{% url 'core:user_remove_mfa' u.pk %}" class="m-0">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn-sm btn-outline-warning py-0 px-2" title="Remove 2FA for {{ u.username }}" aria-label="Remove 2FA for {{ u.username }}"><i class="bi bi-shield-x"></i></button>
@@ -106,6 +106,8 @@
                             </form>
                             <a href="{% url 'core:user_update' u.pk %}" class="btn btn-sm btn-outline-dark py-0 px-2">Edit</a>
                         </div>
+                        {% elif u.is_shared_across_orgs %}
+                        <span class="small text-muted">Shared Auditor</span>
                         {% else %}
                         <span class="small text-muted">Platform</span>
                         {% endif %}

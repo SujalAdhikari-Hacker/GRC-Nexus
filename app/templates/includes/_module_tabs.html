@@ -174,7 +174,7 @@ Rendered inside base.html with `ns` (namespace) and `urlname` in scope.
 </nav>
 
 {% elif ns == 'core' and is_org_admin %}
-    {% if urlname == 'users_list' or urlname == 'user_create' or urlname == 'user_update' or urlname == 'departments_list' or urlname == 'department_create' or urlname == 'department_update' or urlname == 'roles_permissions' or urlname == 'service_runs' or urlname == 'history' %}
+    {% if urlname == 'users_list' or urlname == 'user_create' or urlname == 'user_update' or urlname == 'departments_list' or urlname == 'department_create' or urlname == 'department_update' or urlname == 'roles_permissions' or urlname == 'history' %}
     <nav class="module-tabs" aria-label="Administration navigation">
         <a href="{% url 'core:users_list' %}" class="module-tab {% if urlname == 'users_list' or urlname == 'user_create' or urlname == 'user_update' %}active{% endif %}">
             <i class="bi bi-people"></i><span>Users</span>
@@ -184,9 +184,6 @@ Rendered inside base.html with `ns` (namespace) and `urlname` in scope.
         </a>
         <a href="{% url 'core:roles_permissions' %}" class="module-tab {% if urlname == 'roles_permissions' %}active{% endif %}">
             <i class="bi bi-shield-lock"></i><span>Roles &amp; Permissions</span>
-        </a>
-        <a href="{% url 'core:service_runs' %}" class="module-tab {% if urlname == 'service_runs' %}active{% endif %}">
-            <i class="bi bi-activity"></i><span>Service Runs</span>
         </a>
         <a href="{% url 'core:history' %}" class="module-tab {% if urlname == 'history' %}active{% endif %}">
             <i class="bi bi-clock-history"></i><span>Audit Logs</span>
